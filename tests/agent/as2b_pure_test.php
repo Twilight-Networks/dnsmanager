@@ -11,7 +11,8 @@
  *   F  Endergebnis nach R3/R4 (letzte vollständige Runde)
  *   N  Zonennamen aus dem Konfigurationsnachweis (E123)
  *   E  E128: Identität und verwalteter Pfad (E154 dnsIsManagedPathOf/dnsZoneConfigState mit Pfad, E156 Namen verwaister
- *      Dateien mit Großbuchstaben bzw. abschließendem Punkt, mehrdeutig und abweichend, E157 verwaltete Kontrollzone)
+ *      Dateien mit Großbuchstaben bzw. abschließendem Punkt, mehrdeutig und abweichend, E157 verwaltete Kontrollzone;
+ *      Review: Eindeutigkeit über alle Klassen CH/HS, höchstens ein abschließender Punkt)
  *   Mit Ersatzprogrammen für dig, named-checkconf, named-checkzone und rndc (Linux, root; kein BIND, kein Netzwerk):
  *   C  Rundenspeicher der Kontrollzone (Wiederverwendung nur in derselben Runde und für denselben Nachweis)
  *   S  Abschnittsfrist (inc/proc.php)
@@ -278,6 +279,38 @@ if (run('E')) {
     @unlink("$z/conf/Ctl.Test..conf");
     t('E21 Konfigurationsverzeichnis nicht lesbar ⇒ managed (fail-closed)', dnsControlZoneState(['zone_data_dir' => $z, 'zone_conf_dir' => "$tmp/fehlt", 'l3_control_zone' => 'ctl.test'],
         $proofOf(['ctl.test' => "$tmp/other/db.ctl"]))['state'] === 'managed');
+    // Review E128, Punkt 2: weitere Zonenanweisung beliebiger Klasse mit derselben verwalteten Datei ⇒ keine Zuordnung
+    $withClass = static function (array $p, string $name, string $class, string $file): array {
+        $p['list'][] = [$name, $class, '_default', 'master'];
+        $p['zones'][] = [$name, $class, ['type' => ['master'], 'file' => [$file]]];
+        return $p;
+    };
+    $pIn = $proofOf(['foo.test' => "$z/db.foo.test"]);
+    t('E22 IN- und CH-Zone verweisen auf db.foo.test ⇒ zone_name_ambiguous', verifyOrphanNames($cfg, $withClass($pIn, 'foo.test', 'CH', "$z/db.foo.test"), ['foo.test'])['foo.test']
+        === ['name' => null, 'reason' => 'zone_name_ambiguous']);
+    t('E23 IN- und HS-Zone (anderer Name) verweisen auf db.foo.test ⇒ zone_name_ambiguous', verifyOrphanNames($cfg, $withClass($pIn, 'bar.test', 'HS', "$z/db.foo.test"), ['foo.test'])['foo.test']
+        === ['name' => null, 'reason' => 'zone_name_ambiguous']);
+    t('E24 eindeutige IN-Zuordnung bleibt gültig (CH-Zone anderen Namens mit anderer Datei stört nicht)', verifyOrphanNames($cfg, $withClass($pIn, 'chaos.test', 'CH', "$z/db.other"), ['foo.test'])['foo.test']
+        === ['name' => 'foo.test', 'reason' => null]);
+    t('E24b gleichnamige CH-Zone mit anderer Datei ⇒ keine Zuordnung (K mehrdeutig, bestehende Regel)', verifyOrphanNames($cfg, $withClass($pIn, 'foo.test', 'CH', "$z/db.other"), ['foo.test'])['foo.test']['name'] === null);
+    $pCh = ['state' => 'ok', 'reason' => null, 'list' => [['foo.test', 'CH', '_default', 'master']],
+        'zones' => [['foo.test', 'CH', ['type' => ['master'], 'file' => ["$z/db.foo.test"]]]], 'directory' => "$tmp/cache"];
+    t('E25 nur eine CH-Zone verweist auf die Datei ⇒ zone_name_unresolved (K verlangt IN)', verifyOrphanNames($cfg, $pCh, ['foo.test'])['foo.test']
+        === ['name' => null, 'reason' => 'zone_name_unresolved']);
+    // Review E128, Punkt 4: höchstens ein abschließender Punkt in der Pfadidentität
+    $md = [["$z/db.example.test", true], ["$z/db.Example.test", true], ["$z/db.example.test.", true], ["$z/db.example.test..", false],
+        ["$z/db.example.test...", false], ["$z/db.Example.Test..", false], ["$z/db.example..test", false], ["$z/db.example..test.", false]];
+    $bad = [];
+    foreach ($md as [$path, $want]) {
+        if (dnsIsManagedPathOf($cfg, $path, 'example.test') !== $want) {
+            $bad[] = basename($path);
+        }
+    }
+    t('E26 Pfadidentität: kanonisch, Großbuchstaben, ein Punkt gültig; zwei/drei Punkte am Ende und innere Doppelpunkte ungültig', $bad === [], implode(', ', $bad));
+    t('E27 K mit Pfad db.<Name>.. für eine nicht konfigurierte Zone ⇒ zone_file_mismatch (nicht „nein“)',
+        dnsZoneConfigState($cfg, 'new2.test', $proofOf([]), "$z/db.new2.test..")['reason'] === 'zone_file_mismatch');
+    t('E28 verwaist db.x.test.. mit passender Anweisung ⇒ zone_name_unresolved', verifyOrphanNames($cfg, $proofOf(['x.test' => "$z/db.x.test.."]), ['x.test..'])['x.test..']
+        === ['name' => null, 'reason' => 'zone_name_unresolved']);
 }
 
 // ---------------------------------------------------------------- Ersatzprogramme (C, S, L, BU)

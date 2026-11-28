@@ -28,6 +28,12 @@
  * unknown, E92/E124; nach gescheitertem Reload nur still_served oder unknown, E122) und verification ergänzt.
  * HTTP-Status, message, effect und die übrigen Felder bleiben unverändert.
  *
+ * E128 (Review, E159): In observe/enforce wird eine verwaiste .conf nur entfernt, wenn ihr Zonenname eindeutig nachgewiesen
+ * ist (agentCleanupNames, vor dem Schreiben von zones.conf) UND die .conf in der bisherigen zones.conf eingebunden ist
+ * (sonst stammt die gefundene Zonenanweisung nicht aus ihr). Andernfalls bleiben .conf, db.<base> und der Include
+ * erhalten (fail-closed; zones[].served = unknown mit dem Grund). Sind alle Verwaisten betroffen: 409 orphan_unresolved,
+ * effect none, keine Änderung, kein Reload; sonst cleanup_incomplete mit effect partial. Modus off unverändert.
+ *
  * Sicherheit:
  * - Zugriff nur mit gültigem Bearer-Token
  * - Kein Datenbankzugriff erforderlich
@@ -170,6 +176,7 @@ if ($zonesConfExisted) {
 }
 $keepPaths = [];
 $listedPaths = [];
+$orphanReal = [];   // E128 (E159): safe-zone-name => realpath der verwaisten .conf
 foreach (array_merge($keepConfFiles, array_values($orphanConfFiles)) as $i => $file) {
     $real = realpath($file);
     if ($real === false) {
@@ -179,6 +186,11 @@ foreach (array_merge($keepConfFiles, array_values($orphanConfFiles)) as $i => $f
     $listedPaths[] = $real;
     if ($i < count($keepConfFiles)) {
         $keepPaths[] = $real;
+    }
+}
+if ($listedPaths !== null) {
+    foreach ($orphanConfFiles as $base => $file) {
+        $orphanReal[$base] = realpath($file);
     }
 }
 $missingIncludes = $listedPaths === null ? null : array_values(array_diff(zonesConfIncludes((string)$oldZonesConf), $listedPaths));
@@ -206,17 +218,55 @@ if (empty($orphanConfFiles)) {
     ] + ($as2 ? ['effect' => 'unchanged', 'zones' => []] : []));
 }
 
-// === A/B: neue zones.conf ohne verwaiste Includes im Speicher erzeugen ===
+// === AS2b (E120, E123): Zonennamen der verwaisten Dateien aus dem Konfigurationsnachweis VOR der Änderung ===
+// Nur mit ausreichender Restzeit und mit eigener Abschnittsfrist; Preflight, Reload und Antwort behalten ihr Budget.
+$verifyNames = $as2 ? agentCleanupNames($config, array_map('strval', array_keys($orphanConfFiles))) : null;
+
+// === E128 (E159): Löschentscheidung VOR dem Schreiben von zones.conf ===
+// Entfernt wird nur eine Verwaiste mit eindeutig nachgewiesenem Namen, deren .conf in der bisherigen zones.conf
+// eingebunden ist. Alle übrigen bleiben vollständig erhalten (.conf, db.<base>, Include).
+$retained = [];   // safe-zone-name => Grund
+if ($as2) {
+    $included = array_flip(zonesConfIncludes((string)$oldZonesConf));
+    foreach ($orphanConfFiles as $base => $file) {
+        $n = $verifyNames['names'][(string)$base] ?? ['name' => null, 'reason' => 'zone_name_unresolved'];
+        if ($n['name'] === null) {
+            $retained[$base] = (string)($n['reason'] ?? 'zone_name_unresolved');
+        } elseif (!isset($included[$orphanReal[$base]])) {
+            $retained[$base] = 'orphan_not_included';
+        }
+    }
+}
+if ($retained !== [] && count($retained) === count($orphanConfFiles)) {
+    // Keine Verwaiste nachweislich zuzuordnen: keine Änderung, kein Reload
+    $zoneResults = [];
+    foreach ($orphanConfFiles as $base => $file) {
+        $zoneResults[] = ['zone' => (string)$base, 'conf' => 'kept', 'file' => 'kept',
+            'name' => $verifyNames['names'][(string)$base]['name'] ?? null, 'served' => 'unknown', 'served_reason' => $retained[$base]];
+    }
+    $releaseLock();
+    sendJsonResponse(409, [
+        'status' => 'error',
+        'message' => 'Verwaiste Zonen nicht eindeutig zugeordnet – keine Änderung, kein Reload',
+        'code' => 'orphan_unresolved',
+        'removed_conf' => [],
+        'removed_zone_files' => [],
+        'effect' => 'none',
+        'zones' => $zoneResults,
+        'verification' => ['rounds' => 0, 'elapsed_ms' => 0, 'window_ms' => 0, 'control_queries' => 0, 'name_proof' => $verifyNames['proof']]
+    ]);
+}
+
+// === A/B: neue zones.conf ohne die zu entfernenden Includes im Speicher erzeugen ===
 $includes = [];
 foreach ($keepPaths as $real) {
     $includes[] = 'include "' . $real . '";';
 }
+foreach ($retained as $base => $why) {
+    $includes[] = 'include "' . $orphanReal[$base] . '";';   // E128 (E159): behaltene Verwaiste bleiben eingebunden
+}
 $zonesConfContent = implode("\n", $includes) . "\n";
 // Die Sicherung der bisherigen zones.conf (für Rollback) liegt bereits vollständig gelesen vor (E98, oben).
-
-// === AS2b (E120, E123): Zonennamen der verwaisten Dateien aus dem Konfigurationsnachweis VOR der Änderung ===
-// Nur mit ausreichender Restzeit und mit eigener Abschnittsfrist; Preflight, Reload und Antwort behalten ihr Budget.
-$verifyNames = $as2 ? agentCleanupNames($config, array_map('strval', array_keys($orphanConfFiles))) : null;
 
 // === C: zones.conf atomar ersetzen (Temp-Datei im selben Verzeichnis + rename) ===
 // Bei Fehler bleibt die bisherige zones.conf unverändert (kein Rollback nötig).
@@ -289,6 +339,12 @@ $zoneResults = [];   // AS2a: Ergebnis je Zone (conf/file: removed | absent | ke
 foreach ($orphanConfFiles as $base => $confFile) {
     $zoneFile = "$zoneDir/db.$base";
     $zr = ['zone' => $base, 'conf' => 'kept', 'file' => 'kept'];
+    if (isset($retained[$base])) {
+        // E128 (E159): nicht eindeutig zugeordnet bzw. nicht eingebunden ⇒ nichts entfernen
+        $errors[] = "Verwaiste Zone nicht eindeutig zugeordnet, behalten: $base ({$retained[$base]})";
+        $zoneResults[] = $zr;
+        continue;
+    }
     // E99: Prüffehler ⇒ .conf als Orphan-Marker behalten (Retry beim nächsten Cleanup), nie als "entfernt" werten
     $zoneFileState = pathState($zoneFile);
     if ($zoneFileState === 'error') {
@@ -335,10 +391,18 @@ if ($as2) {
     // Wirkung ist daher nie none (Vorrangregel in cleanupAggregateEffect). Kein Rollback.
     $reload = agentReloadTimed($config);
     // AS2b (E92, E119, E122, E124): Nachweis der Entfernung unter der Agent-Sperre
-    $removal = agentVerifyRemoved($config, $verifyNames['names'], $reload['status'], microtime(true));
+    // E128 (E159): behaltene Verwaiste werden nicht auf Entfernung geprüft (Ergebnis unknown mit dem Behaltgrund)
+    $verifyFor = $verifyNames['names'];
+    foreach ($retained as $base => $why) {
+        $verifyFor[(string)$base] = ['name' => null, 'reason' => $why];
+    }
+    $removal = agentVerifyRemoved($config, $verifyFor, $reload['status'], microtime(true));
     $releaseLock();
     foreach ($zoneResults as &$zr) {
         $vr = $removal['zones'][$zr['zone']] ?? ['name' => null, 'served' => 'unknown', 'served_reason' => 'zone_name_unresolved'];
+        if (isset($retained[$zr['zone']])) {
+            $vr['name'] = $verifyNames['names'][(string)$zr['zone']]['name'] ?? null;
+        }
         $zr['name'] = $vr['name'];
         $zr['served'] = $vr['served'];
         $zr['served_reason'] = $vr['served_reason'];

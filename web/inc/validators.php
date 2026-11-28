@@ -281,8 +281,9 @@ function validateZoneInput(array $input, bool $requirePrefix = true): array
         }
 
         // E158: neue Zonennamen ohne abschließenden Punkt (kanonische Form; vermeidet x.test neben x.test.). Nur bei der
-        // Neuanlage ($requirePrefix); Bearbeitungen bestehender Zonen prüfen den unveränderlichen Namen nicht.
-        if (str_ends_with($name, '.')) {
+        // Neuanlage ($requirePrefix); Bearbeitungen bestehender Zonen prüfen den unveränderlichen Namen nicht. Geprüft wird
+        // die Eingabe (bei Reverse-Zonen das Präfix vor dem Suffix, z. B. „10.10.“) und der Gesamtname.
+        if (str_ends_with($prefix, '.') || str_ends_with($name, '.')) {
             $errors[] = 'ERR_ZONE_NAME_TRAILING_DOT';
         }
     }

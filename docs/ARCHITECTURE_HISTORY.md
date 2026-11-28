@@ -1483,21 +1483,31 @@ der Datenbank, an Dateinamen oder vorhandenen Dateien; keine Migration. Fencing-
 unverändert.
 - **E154** `dnsZoneConfigState($config, $zone, $proof, ?$managedPath)`: K vergleicht `file` mit dem übergebenen Pfad.
   Dieser muss ein verwalteter Pfad derselben Zone sein (`dnsIsManagedPathOf()`: unmittelbar in `zone_data_dir`,
-  Dateiname `db.<X>`, `dnsNormName(X)` = Zone), sonst `zone_file_mismatch`. Ohne Angabe gilt der bisherige Pfad aus dem
-  normalisierten Namen. Alle übrigen Bedingungen (genau ein Eintrag und eine Anweisung, Typ, Optionen, Verzeichnis per
+  Dateiname `db.<X>`, `dnsNormName(X)` = Zone, höchstens ein abschließender Punkt in X), sonst `zone_file_mismatch` –
+  geprüft vor der Auswertung der Einträge, also auch für eine noch nicht konfigurierte Zone. `dnsNormName()` selbst bleibt
+  unverändert. Ohne Angabe gilt der bisherige Pfad aus dem normalisierten Namen. Alle übrigen Bedingungen (genau ein Eintrag und eine Anweisung, Typ, Optionen, Verzeichnis per
   `realpath`) unverändert.
 - **E155** `dnsPreTransferCheck()`, `verifyLoaded()` und `verifyLoadedOnce()` berechnen den Pfad einmal aus der Anfrage
   und verwenden ihn für Dateizustand und K derselben Prüfsequenz.
-- **E156** Namen verwaister `.conf` (Cleanup, E123 bleibt): genau eine Zonenanweisung, deren `file` auf
-  `<zone_data_dir>/db.<base>` auflöst (mehrere ⇒ `zone_name_ambiguous`), und K mit genau diesem Pfad = ja (sonst
-  `zone_name_unresolved`). Die Nachweisrunde nach dem Reload prüft K ebenfalls mit diesem Pfad. Keine Ableitung des
+- **E156** Namen verwaister `.conf` (Cleanup, E123 bleibt): genau eine Zonenanweisung – über alle Klassen und Namen
+  einschließlich der Wurzel –, deren `file` auf `<zone_data_dir>/db.<base>` auflöst (mehrere ⇒ `zone_name_ambiguous`),
+  und K mit genau diesem Pfad = ja (sonst `zone_name_unresolved`; K verlangt Klasse IN und genau einen Eintrag des
+  Namens über alle Klassen). Die Nachweisrunde nach dem Reload prüft K ebenfalls mit diesem Pfad. Keine Ableitung des
   Namens aus dem Dateinamen; eine Anweisung einer fremden Zone, die auf `db.<base>` verweist, wird nicht verwendet.
+- **E159** (Review) Cleanup fail-closed: In `observe`/`enforce` entfernt `zone_cleanup` eine verwaiste `.conf` samt
+  `db.<base>` und Include nur, wenn ihr Name nach E156 eindeutig nachgewiesen ist UND die `.conf` in der bisherigen
+  `zones.conf` eingebunden ist (sonst stammt die gefundene Anweisung nicht aus ihr). Die Entscheidung fällt nach dem
+  Vorabnachweis und vor dem Schreiben von `zones.conf`; behaltene Verwaiste bleiben vollständig erhalten (`.conf`,
+  `db.<base>`, Include) und werden mit `served = unknown` und dem Grund (`zone_name_unresolved`, `zone_name_ambiguous`,
+  `config_undeterminable`, `budget_exhausted`, `orphan_not_included`) gemeldet. Sind alle Verwaisten betroffen: 409
+  `orphan_unresolved`, `effect none`, keine Änderung, kein Reload (Core: `rejected`); sonst `cleanup_incomplete` mit
+  `effect partial` (Core: `partial`). Modus `off` unverändert.
 - **E157** `dnsControlZoneState()`: Die Kontrollzone gilt auch dann als verwaltet (`managed`, kein Nachweis über
   REFUSED), wenn ihre Datei ein verwalteter Pfad in anderer Schreibweise ist oder im Konfigurationsverzeichnis eine
   `<X>.conf` mit `dnsNormName(X)` = Kontrollzone liegt; ein nicht lesbares Konfigurationsverzeichnis gilt als verwaltet
   (fail-closed).
 - **E158** (getrennt von E128, Web-Vertrag) `validateZoneInput()` lehnt bei der Neuanlage Zonennamen mit abschließendem
-  Punkt ab (`ERR_ZONE_NAME_TRAILING_DOT`, de/en/es); Großbuchstaben bleiben zulässig. Bearbeitungen bestehender Zonen
+  Punkt ab, bei Reverse-Zonen auch ein Präfix mit Punkt am Ende vor dem Suffix (`ERR_ZONE_NAME_TRAILING_DOT`, de/en/es); Großbuchstaben bleiben zulässig. Bearbeitungen bestehender Zonen
   prüfen den unveränderlichen Namen nicht (`requirePrefix = false`), Altbestände mit Punkt bleiben bearbeitbar und
   veröffentlichbar. Verhindert künftig `x.test` neben `x.test.` (die Collation der Datenbank verhindert bereits Namen,
   die sich nur in der Schreibweise unterscheiden). Bewusste Abweichung: neue Golden-Fall-ID
@@ -1511,10 +1521,13 @@ verwalteten Datei ⇒ `zone_name_ambiguous`; unzulässige Namen weiter 400 `zone
 **Kompatibilität** – Agent mit älterem Core: unverändert, da der Core dieselben Anfragen sendet. Älterer Agent mit diesem
 Stand: Verhalten wie bisher (`unknown`). Vorhandene Dateien und Konfigurationen bleiben unberührt.
 
-**Tests** – `as2b_pure_test.php` Gruppe E (E01–E21), `as2b_test.py` Gruppe E (T1–T7, T11 je Namensform: Großbuchstaben,
-abschließender Punkt, beides, Reverse mit Großbuchstaben; enforce und observe), N08/R06 auf abweichende Schreibweise
-umgestellt (bewusst: Großbuchstaben selbst sind jetzt verifizierbar), Mutationen MV09 (angepasst), MV20–MV24;
-`tests/ui/zone_name_e158.php` (V1–V5) und Golden-Fall `zone/add_admin_trailing_dot`.
+**Tests** – `as2b_pure_test.php` Gruppe E (E01–E28: Pfadidentität, K mit Pfad, Namensauflösung, Kontrollzone, Klassen
+CH/HS, mehrere abschließende Punkte), `as2b_test.py` Gruppe E (T1–T7, T11 je Namensform: Großbuchstaben, abschließender
+Punkt, beides, Reverse mit Großbuchstaben; enforce und observe; E10–E13 Cleanup-Negativfälle mit realer
+Löschentscheidung), N08/R06 auf abweichende Schreibweise umgestellt, R03/B01/B04 auf E159 (bewusst: kein Löschen ohne
+eindeutige Zuordnung bzw. ohne Vorabnachweis), Mutationen MV09 (angepasst), MV20–MV28; AS1-Regression
+(`as2b_as1_regression.sh`): Ersatz von `agentCleanupNames` meldet nachgewiesene Namen, damit der Löschpfad geprüft bleibt;
+`tests/ui/zone_name_e158.php` (V1–V5, V1b/V1c Reverse) und Golden-Fall `zone/add_admin_trailing_dot`.
 
 ## 6. Atomare History-Erfassung
 
@@ -1974,7 +1987,8 @@ Reihenfolge: H2a → H2b → H2c (parallel zu H2b möglich) → H2d → AS → H
 | E155 | (E128) Ein verwalteter Pfad je Prüfsequenz (Dateizustand und K) in `dnsPreTransferCheck`, `verifyLoaded`, `verifyLoadedOnce` | umgesetzt (E128) |
 | E156 | (E128) Namen verwaister Dateien über genau eine Zonenanweisung mit `file` = `db.<base>` und K gegen diesen Pfad; E123 bleibt | umgesetzt (E128) |
 | E157 | (E128) Verwaltete Kontrollzone unabhängig von Schreibweise und abschließendem Punkt erkannt; Konfigurationsverzeichnis nicht lesbar ⇒ verwaltet | umgesetzt (E128) |
-| E158 | Neue Zonennamen ohne abschließenden Punkt (`validateZoneInput`, nur Neuanlage); Großbuchstaben zulässig; Altbestand unverändert | umgesetzt (E128-PR, getrennt dokumentiert) |
+| E158 | Neue Zonennamen ohne abschließenden Punkt (`validateZoneInput`, nur Neuanlage, auch Reverse-Präfix); Großbuchstaben zulässig; Altbestand unverändert | umgesetzt (E128-PR, getrennt dokumentiert) |
+| E159 | (E128, Review) Cleanup entfernt in observe/enforce nur Verwaiste mit eindeutig nachgewiesenem Namen und eingebundener `.conf`; sonst alles behalten (409 `orphan_unresolved` bzw. `cleanup_incomplete`) | umgesetzt (E128) |
 | B-M1-1 | Befund: Während BIND eine große Zone lädt, können Abfragen an unbeteiligte Zonen ausbleiben; AS2a-`zone_sync` kann dann nach E103 Zeile 3 mit `served_state_unknown` ablehnen (fail-closed, Teilverteilung) | dokumentiert; bei der Planung von AS4 ausdrücklich zu berücksichtigen, sonst vor AS6 gesondert beheben |
 
 **Weitere offene Implementierungsdetails:** genaue Tabellen-/Spaltennamen und Codes;
@@ -1985,6 +1999,7 @@ Generators für `render_hash`; Entfernung der ungenutzten Tabelle `deployments` 
 
 | Datum | Änderung |
 |---|---|
+| 28.11.2026 | Review E128: Cleanup fail-closed bei nicht eindeutiger Zuordnung bzw. nicht eingebundener `.conf` (E159), Eindeutigkeit über alle Klassen, höchstens ein abschließender Punkt in der Pfadidentität, E158 auch für Reverse-Präfixe |
 | 28.11.2026 | E128 umgesetzt (Abschnitt 5l): Zonenidentität normalisiert, verwalteter Pfad aus der Schreibweise der Anfrage (E154–E157); E158 neue Zonennamen ohne abschließenden Punkt; Register E128 umgesetzt |
 | 28.11.2026 | Nachreview AS5: Serial-Gründe im `serial_check` nur mit Vergleich zu jeder vorhandenen Roh-Serial gültig (P09, Mutation C44) |
 | 28.11.2026 | Review AS5 vor der Freigabe: Ergebnis der ungeordneten Speicherung (`stale`/`failed`/`lost`) wird an Monitoring und `stopOnLoss` weitergereicht; `serial_check` nur gültig, wenn Vergleiche zu Rohwerten und Serial-Grund passen; `serial_admin-cli.php status` Exit-Code 1 bei aktiver Publish-Sperre (Restore-Verfahren angepasst); Tests U01–U09, W08b/c, P06–P08, K01/K02, Mutationen C40–C43 |

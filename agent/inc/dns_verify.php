@@ -205,9 +205,10 @@ function verifyFinalize(?array $final, ?array $lastComplete): array {
  * verwendet; keine Ableitung aus dem Dateinamen.
  *
  * E128 (E156): Der Name stammt aus der Zonenanweisung, deren file genau auf zone_data_dir/db.<base> auflöst; genau eine
- * solche Anweisung (mehrere ⇒ zone_name_ambiguous), und K mit genau diesem Pfad = ja (dnsZoneConfigState prüft dabei,
- * dass db.<base> ein verwalteter Pfad derselben Zone ist). Großbuchstaben und abschließender Punkt im Basisnamen werden so
- * aufgelöst, ohne den Namen aus dem Dateinamen abzuleiten.
+ * solche Anweisung über ALLE Klassen und Namen einschließlich der Wurzel (mehrere ⇒ zone_name_ambiguous; Review Punkt 2),
+ * und K mit genau diesem Pfad = ja (dnsZoneConfigState prüft dabei Klasse IN und dass db.<base> ein verwalteter Pfad
+ * derselben Zone ist). Großbuchstaben und abschließender Punkt im Basisnamen werden so aufgelöst, ohne den Namen aus dem
+ * Dateinamen abzuleiten. zone_cleanup.php entfernt nur Verwaiste mit aufgelöstem Namen (E159).
  *
  * @param array<int, string> $bases Basisnamen der verwaisten .conf-Dateien
  *
@@ -224,9 +225,11 @@ function verifyOrphanNames(array $config, array $proof, array $bases): array {
         $target = verifyOrphanTarget($config, $base);
         $stmts = [];
         foreach ($proof['zones'] as $z) {
-            if ($z[0] !== '' && $z[1] === 'IN' && count($z[2]['file'] ?? []) === 1
-                && dnsResolveConfPath((string)$z[2]['file'][0], $proof['directory']) === $target) {
-                $stmts[] = $z[0];
+            foreach ($z[2]['file'] ?? [] as $f) {
+                if (dnsResolveConfPath((string)$f, $proof['directory']) === $target) {
+                    $stmts[] = $z[0];
+                    break;
+                }
             }
         }
         if (count($stmts) > 1) {

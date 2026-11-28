@@ -247,6 +247,11 @@ Betriebshinweise:
   (genau eine Zonenanweisung mit dieser Datei); verweist die Anweisung auf eine andere Schreibweise der Datei oder
   verweisen mehrere Anweisungen auf sie, bleibt das Ergebnis `unknown` (`zone_name_unresolved` bzw.
   `zone_name_ambiguous`).
+- E159: In `observe`/`enforce` entfernt der Cleanup eine Verwaiste nur bei eindeutig nachgewiesenem Namen und in
+  `zones.conf` eingebundener `.conf`; sonst bleiben `.conf`, Zonendatei und Include erhalten (`zones[].served_reason`
+  nennt den Grund, z. B. `orphan_not_included` oder `budget_exhausted`). Sind alle Verwaisten betroffen, antwortet der
+  Agent mit 409 `orphan_unresolved` ohne Änderung. Abhilfe: Ursache klären (Konfiguration, fremde Anweisung, Restzeit)
+  und den Cleanup erneut auslösen; im Modus `off` gilt das bisherige Verhalten.
 - `unknown` mit `control_zone_missing` bzw. `control_zone_own_acl`: Kontrollzone nach Abschnitt 8 einrichten.
 - Ein `unknown` ist kein Fehler des Cleanups; Dateien und `zones.conf` sind wie in `zones[].conf`/`file` angegeben
   geändert. Der nächste Cleanup prüft erneut; das Monitoring prüft nur zugewiesene Zonen (`zone_verify`, Abschnitt 8b).

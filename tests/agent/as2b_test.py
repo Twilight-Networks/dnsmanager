@@ -15,10 +15,11 @@
 #      gescheitert, Kontrollzone fehlt, Großbuchstaben, DNS blockiert, viele Zonen), Kontrollabfragen je Runde
 #   E  E128: Zonennamen mit Großbuchstaben, abschließendem Punkt, beidem und Reverse mit Großbuchstaben – zone_sync
 #      (Erst- und Folgeveröffentlichung, enforce und observe), conf_sync verified, zone_verify verified, Cleanup aufgelöst;
-#      abweichende Schreibweise und x.test/x.test. weiter fail-closed; unzulässiger Name weiter 400
+#      abweichende Schreibweise und x.test/x.test. weiter fail-closed; unzulässiger Name weiter 400; Review (E159): Cleanup
+#      behält nicht eindeutig zugeordnete bzw. nicht eingebundene Verwaiste vollständig (.conf, db.<base>, Include)
 #   B  Zeitbudget: Eintrittsschwelle des Vorabnachweises knapp unter/über 20 s, größter Verbrauch, späte Sperre, Sperre
 #      während der Nachverifikation gehalten, jeder Aufruf < 25 s
-#   M  Mutationsproben MV01–MV24 (Live-Szenario und reine Tests gegen die mutierte Kopie)
+#   M  Mutationsproben MV01–MV28 (Live-Szenario und reine Tests gegen die mutierte Kopie)
 #   Z  Rückbau
 #
 # Aufruf (root): as2b_test.py --src <Checkout> --out <Ergebnisverzeichnis> [--groups VNREBM]
@@ -233,6 +234,63 @@ def group_e(a, state):
            or os.path.exists(managed(n)) or os.path.exists(f'{CONFDIR}/{n}.conf') or dig(norm(n))['serial'] is not None]
     check(G, 'E09 T7 Cleanup: Namen aufgelöst (Großbuchstaben, Punkt, beides, Reverse, abweichend installiert) ⇒ absent, Dateien entfernt',
           r['status'] == 200 and bad == [], json.dumps([bad, res]))
+    # Review E128 (E159): keine Löschung ohne eindeutige Zuordnung – reale Löschentscheidung gegen das installierte BIND
+    u = 'E10Mis.as2b-solo.test'
+    cs_other_spelling(a, u, 'E10MIS.as2b-solo.test', 1)
+    wait_serial(norm(u), 1)
+    before = (sha(ZONESCONF), sha(f'{CONFDIR}/{u}.conf'), sha(managed(u)), sha(managed('E10MIS.as2b-solo.test')))
+    r = a.cl(keep_list(state, [u]))
+    zu = zr(r).get(u, {})
+    check(G, 'E10 nicht eindeutig zugeordnet (Anweisung verweist auf andere Schreibweise) ⇒ 409 orphan_unresolved, nichts entfernt, Include bleibt',
+          r['status'] == 409 and j(r, 'code') == 'orphan_unresolved' and j(r, 'effect') == 'none' and zu.get('conf') == 'kept' and zu.get('file') == 'kept'
+          and zu.get('served_reason') == 'zone_name_unresolved' and (sha(ZONESCONF), sha(f'{CONFDIR}/{u}.conf'), sha(managed(u)), sha(managed('E10MIS.as2b-solo.test'))) == before
+          and dig(norm(u))['serial'] == 1, json.dumps([r['status'], j(r, 'code'), j(r, 'effect'), zu]))
+    ok11 = 'e11ok.as2b-solo.test'
+    zsn(a, ok11, 1)
+    a.cs(ok11)
+    wait_serial(ok11, 1)
+    r = a.cl(keep_list(state, [ok11, u]))
+    res = zr(r)
+    zc = open(ZONESCONF).read()
+    check(G, 'E11 gemischt: eindeutige Verwaiste entfernt, nicht eindeutige behalten (Include bleibt, weiter ausgeliefert) ⇒ cleanup_incomplete, partial',
+          r['status'] == 500 and j(r, 'code') == 'cleanup_incomplete' and j(r, 'effect') == 'partial'
+          and res.get(ok11, {}).get('conf') == 'removed' and res.get(ok11, {}).get('served') == 'absent' and not os.path.exists(managed(ok11))
+          and res.get(u, {}).get('conf') == 'kept' and res.get(u, {}).get('file') == 'kept' and res[u].get('served') == 'unknown'
+          and res[u].get('served_reason') == 'zone_name_unresolved' and f'{CONFDIR}/{u}.conf' in zc and os.path.exists(managed(u))
+          and dig(norm(u))['serial'] == 1, json.dumps([r['status'], j(r, 'code'), j(r, 'effect'), res]))
+    # nicht eingebundene Verwaiste; dieselbe Zone steht als fremde Anweisung (außerhalb der Verwaltung) mit db.<base> in der Konfiguration
+    f12 = 'e12inc.as2b-solo.test'
+    put_managed_raw(f12, zone_text(f12, 1))
+    with open(f'{CONFDIR}/{f12}.conf', 'w') as fh:
+        fh.write(conf_text(f12))
+    shutil.chown(f'{CONFDIR}/{f12}.conf', 'www-data', 'www-data')
+    write_inc([inc_zone(f12, managed(f12))])
+    rndc_reload()
+    wait_serial(f12, 1)
+    before = (sha(ZONESCONF), sha(managed(f12)))
+    r = a.cl(keep_list(state, [f12, u]))
+    z12 = zr(r).get(f12, {})
+    check(G, 'E12 Verwaiste nicht in zones.conf eingebunden, fremde Anweisung nutzt db.<base> ⇒ nichts entfernt (orphan_not_included)',
+          r['status'] == 409 and j(r, 'code') == 'orphan_unresolved' and z12.get('conf') == 'kept' and z12.get('served_reason') == 'orphan_not_included'
+          and z12.get('name') == f12 and (sha(ZONESCONF), sha(managed(f12))) == before and os.path.exists(f'{CONFDIR}/{f12}.conf')
+          and dig(f12)['serial'] == 1, json.dumps([r['status'], j(r, 'code'), zr(r)]))
+    write_inc([])
+    rndc_reload()
+    # Konfiguration nicht eindeutig: Zonenanweisung einer anderen Klasse verweist auf dieselbe verwaltete Datei
+    x13 = 'e13amb.as2b-solo.test'
+    zsn(a, x13, 1)
+    a.cs(x13)
+    wait_serial(x13, 1)
+    before = (sha(ZONESCONF), sha(managed(x13)))
+    write_inc([f'zone "e13ch.as2b-solo.test" CH {{ type master; file "{managed(x13)}"; }};'])
+    r = a.cl(keep_list(state, [x13, u]))
+    write_inc([])
+    z13 = zr(r).get(x13, {})
+    check(G, 'E13 weitere Anweisung (Klasse CH) mit derselben Datei bzw. Konfiguration unbestimmbar ⇒ nichts entfernt',
+          r['status'] == 409 and j(r, 'code') == 'orphan_unresolved' and z13.get('conf') == 'kept' and z13.get('file') == 'kept'
+          and z13.get('served_reason') in ('zone_name_ambiguous', 'config_undeterminable') and (sha(ZONESCONF), sha(managed(x13))) == before
+          and dig(x13)['serial'] == 1, json.dumps([r['status'], j(r, 'code'), zr(r), (v(r).get('name_proof') or {})]))
+    rndc_reload()
 
 
 # ------------------------------------------------------------------------------------------------------------------
@@ -382,7 +440,9 @@ def group_r(a, state):
     wait_serial(big, 1, timeout=10)
     r = a.cl(keep_list(state, [big]))
     check(G, 'R02 große Zone ⇒ absent', zr(r).get(big, {}).get('served') == 'absent', json.dumps(zr(r)))
-    # Zone nach dem Cleanup weiter konfiguriert (eigene Konfiguration verweist auf die verwaltete Datei) ⇒ nie absent
+    # Zone nach dem Cleanup weiter konfiguriert (eigene Konfiguration verweist auf die verwaltete Datei) ⇒ nie absent.
+    # E128 (E159): die verwaiste .conf ist nicht in zones.conf eingebunden ⇒ nichts entfernt (bis E159 wurde db.<base>
+    # gelöscht, obwohl die fremde Anweisung sie verwendet)
     rk = 'rk.as2b-solo.test'
     put_managed_raw(rk, zone_text(rk, 1))
     write_inc([inc_zone(rk, managed(rk))])
@@ -391,8 +451,9 @@ def group_r(a, state):
         f.write(conf_text(rk))
     shutil.chown(f'{CONFDIR}/{rk}.conf', 'www-data', 'www-data')
     r = a.cl(keep_list(state, [rk]))
-    check(G, 'R03 weiter konfiguriert ⇒ nicht absent', zr(r).get(rk, {}).get('name') == rk
-          and zr(r).get(rk, {}).get('served') in ('still_served', 'unknown') and zr(r)[rk]['served_reason'] == 'still_configured', json.dumps(zr(r)))
+    check(G, 'R03 weiter konfiguriert (fremde Anweisung, .conf nicht eingebunden) ⇒ nicht absent, nichts entfernt (E159)', zr(r).get(rk, {}).get('name') == rk
+          and zr(r).get(rk, {}).get('served') == 'unknown' and zr(r)[rk]['served_reason'] == 'orphan_not_included' and zr(r)[rk]['conf'] == 'kept'
+          and zr(r)[rk]['file'] == 'kept' and os.path.exists(managed(rk)) and dig(rk)['serial'] == 1, json.dumps(zr(r)))
     write_inc([])
     rndc_reload()
     # Reload gescheitert ⇒ still_served bzw. unknown, nie absent; keine Kontrollabfrage. Der Steuerkanal wird erst nach dem
@@ -475,9 +536,14 @@ def group_b(a, state):
         hold_lock_for(hold)
         r = a.cl(keep_list(state, [z]))
         np_ = v(r).get('name_proof') or {}
-        exp_served = 'unknown' if exp == 'skipped' else 'absent'
-        check(G, tid, np_.get('state') == exp and zr(r).get(z, {}).get('served') == exp_served and r['status'] == 200
-              and j(r, 'effect') == 'applied', f"name_proof={json.dumps(np_)} served={zr(r).get(z, {}).get('served')} dt={r['dt']:.1f}")
+        if exp == 'skipped':
+            # E159: ohne Vorabnachweis keine Löschung – Verwaiste vollständig behalten, keine Änderung
+            ok_b = (r['status'] == 409 and j(r, 'code') == 'orphan_unresolved' and j(r, 'effect') == 'none'
+                    and zr(r).get(z, {}).get('conf') == 'kept' and zr(r)[z].get('served_reason') == 'budget_exhausted'
+                    and os.path.exists(f'{CONFDIR}/{z}.conf') and os.path.exists(managed(z)) and dig(z)['serial'] == 1)
+        else:
+            ok_b = zr(r).get(z, {}).get('served') == 'absent' and r['status'] == 200 and j(r, 'effect') == 'applied'
+        check(G, tid, np_.get('state') == exp and ok_b, f"status={r['status']} code={j(r, 'code')} name_proof={json.dumps(np_)} zones={json.dumps(zr(r))} dt={r['dt']:.1f}")
         timing(tid[:3], r)
     # größter Verbrauch des Vorabnachweises (-l und -px je 2,9 s) knapp über der Schwelle ⇒ Cleanup unbeeinträchtigt
     z = 'b3.as2b-solo.test'
@@ -498,8 +564,10 @@ def group_b(a, state):
     r = a.cl(keep_list(state, [z]))
     a.config('enforce')
     np_ = v(r).get('name_proof') or {}
-    check(G, 'B04 hängender Vorabnachweis ⇒ unknown, Cleanup regulär', np_.get('state') == 'undeterminable' and zr(r).get(z, {}).get('served') == 'unknown'
-          and r['status'] == 200 and zr(r)[z]['conf'] == 'removed' and r['dt'] < 25 and A.orphan_count() == 0, f"name_proof={json.dumps(np_)} dt={r['dt']:.1f}")
+    check(G, 'B04 hängender Vorabnachweis ⇒ unknown, Verwaiste behalten (E159), < 25 s', np_.get('state') == 'undeterminable'
+          and zr(r).get(z, {}).get('served') == 'unknown' and r['status'] == 409 and j(r, 'code') == 'orphan_unresolved'
+          and zr(r)[z]['conf'] == 'kept' and os.path.exists(f'{CONFDIR}/{z}.conf') and r['dt'] < 25 and A.orphan_count() == 0,
+          f"status={r['status']} name_proof={json.dumps(np_)} zones={json.dumps(zr(r))} dt={r['dt']:.1f}")
     # späte Sperre in conf_sync ⇒ Fenster durch TW − 1 s begrenzt, Antwort < 25 s
     v1 = 'v1.as2b-solo.test'
     install(a, v1, 1)
@@ -542,6 +610,7 @@ def group_b(a, state):
 DV = 'agent/inc/dns_verify.php'
 DS = 'agent/inc/dns_state.php'
 CS = 'agent/api/v1/zones/conf_sync.php'
+CL = 'agent/api/v1/zones/zone_cleanup.php'
 MUTATIONS = [
     # E128 (E154–E157)
     ('MV20 K mit dem Pfad aus dem normalisierten Namen (E154/E155)', DS, "    $managed = $managedPath ?? dnsManagedZonePath($config, $zone);",
@@ -550,8 +619,17 @@ MUTATIONS = [
      "dnsZoneConfigState($config, $stmts[0], $proof)", 'mv_e128_cl', 'E'),
     ('MV22 Pfadprüfung in K entfernt', DS, "    if ($file === null || $file !== $managed || $realDir === false || realpath(dirname($file)) !== $realDir) {",
      "    if ($file === null || $realDir === false) {", 'mv_e128_mis', 'E'),
-    ('MV23 Identitätsprüfung des übergebenen Pfads entfernt (E154)', DS, "    if (!dnsIsManagedPathOf($config, $managed, $zone)) {\n        return $u('zone_file_mismatch');\n    }\n",
+    ('MV23 Identitätsprüfung des übergebenen Pfads entfernt (E154)', DS,
+     "    if ($managedPath !== null && !dnsIsManagedPathOf($config, $managedPath, $zone)) {\n        return ['state' => 'undeterminable', 'reason' => 'zone_file_mismatch', 'ancestor' => null];\n    }\n",
      "", None, 'E'),
+    ('MV25 Cleanup löscht trotz nicht eindeutiger Zuordnung (E159)', CL, "        if ($n['name'] === null) {\n            $retained[$base] =",
+     "        if (false) {\n            $retained[$base] =", 'mv_e159', None),
+    ('MV26 Cleanup löscht nicht eingebundene Verwaiste (E159)', CL, "        } elseif (!isset($included[$orphanReal[$base]])) {",
+     "        } elseif (false) {", 'mv_e159_inc', None),
+    ('MV27 Eindeutigkeit nur über Klasse IN (Review Punkt 2)', DV, "            foreach ($z[2]['file'] ?? [] as $f) {",
+     "            foreach ($z[1] === 'IN' ? ($z[2]['file'] ?? []) : [] as $f) {", None, 'E'),
+    ('MV28 mehrere abschließende Punkte als Pfadidentität (Review Punkt 4)', DS, "        && !str_ends_with($x, '..') && dnsNormName($x) === $zone;",
+     "        && dnsNormName($x) === $zone;", None, 'E'),
     ('MV24 verwaltete Kontrollzone in anderer Schreibweise nicht erkannt (E157)', DS,
      "\n        || dnsIsManagedPathOf($config, $file, $zone) || dnsManagedConfOf($config, $zone)) {", ") {", None, 'E'),
     ('MV01 verified ohne K = ja', DV, [
@@ -625,6 +703,25 @@ def mut_scenarios(a, state, name):
         wait_serial(norm(n), 1)
         r = a.cl(keep_list(state, [n]))
         check(G, 'e128_cl', zr(r).get(n, {}).get('name') == norm(n) and zr(r)[n]['served'] == 'absent', json.dumps(zr(r)))
+    elif name == 'mv_e159':
+        n = 'Mg.as2b-solo.test'
+        cs_other_spelling(a, n, 'MG.as2b-solo.test', 1)
+        r = a.cl(keep_list(state, [n]))
+        check(G, 'e159', r['status'] == 409 and os.path.exists(f'{CONFDIR}/{n}.conf') and os.path.exists(managed(n)), json.dumps([r['status'], zr(r)]))
+    elif name == 'mv_e159_inc':
+        n = 'mi.as2b-solo.test'
+        put_managed_raw(n, zone_text(n, 1))
+        with open(f'{CONFDIR}/{n}.conf', 'w') as fh:
+            fh.write(conf_text(n))
+        shutil.chown(f'{CONFDIR}/{n}.conf', 'www-data', 'www-data')
+        write_inc([inc_zone(n, managed(n))])
+        rndc_reload()
+        try:
+            r = a.cl(keep_list(state, [n]))
+        finally:
+            write_inc([])
+            rndc_reload()
+        check(G, 'e159_inc', r['status'] == 409 and os.path.exists(managed(n)), json.dumps([r['status'], zr(r)]))
     elif name == 'mv_e128_mis':
         n = 'Mm.as2b-solo.test'
         zsn(a, n, 1)

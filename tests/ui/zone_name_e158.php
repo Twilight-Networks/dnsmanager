@@ -6,6 +6,7 @@
  *        V2 neuer Zonenname mit Großbuchstaben ⇒ weiterhin angelegt (Name unverändert gespeichert)
  *        V3 bestehende Zone mit abschließendem Punkt (Altbestand mit NS-Record) ⇒ Seite und Formular erreichbar, Bearbeiten
  *           ohne Namensänderung (TTL) gelingt, Name unverändert
+ *        V1b/V1c Reverse-Präfix (IPv4/IPv6) mit abschließendem Punkt über das Formular abgelehnt (Review E128, Punkt 3)
  *        V4 Sprachschlüssel ERR_ZONE_NAME_TRAILING_DOT in de, en und es vorhanden
  * Aufruf (über run.sh matrix): php zone_name_e158.php
  */
@@ -57,6 +58,24 @@ $t = toasts($a);
 $ok($r['status'] === 302 && in_array('error: Der Zonenname darf nicht mit einem Punkt enden.', $t, true) && $count() === $n0 && snap() === $snap0
     && zoneE('punkt.e158.test.') === false && zoneE('punkt.e158.test') === false, 'V1',
     'Neuanlage mit abschließendem Punkt abgelehnt, keine Änderung: ' . json_encode([$r['status'], $t], JSON_UNESCAPED_UNICODE));
+
+// V1b/V1c (Review E128, Punkt 3): Reverse-Präfix mit abschließendem Punkt über das Formular (Typwechsel ohne JavaScript)
+$createRev = function (array &$c, string $type, string $prefix, string $len): array {
+    $r = postE('pages/zones.php?add_new=1', [['type', $type], ['zone_prefix', $prefix], ['apply_type', '1'], ['soa_mail', 'hostmaster.e158.test.']], $c);
+    $form = formFor($r['body'], 'actions/zone_add.php');
+    if ($form === null) {
+        return ['status' => 0];
+    }
+    return postE('actions/zone_add.php', pairsE($form, ['type' => $type, 'zone_prefix' => $prefix, 'prefix_length' => $len, 'soa_mail' => 'hostmaster.e158.test.',
+        'server_ids' => ['1', '2'], 'master_server_id' => '1', 'description' => 'E158']), $c);
+};
+foreach ([['V1b', 'reverse_ipv4', '10.11.', '16', '10.11..in-addr.arpa'], ['V1c', 'reverse_ipv6', '0.0.8.b.d.0.1.0.0.2.', '48', '0.0.8.b.d.0.1.0.0.2..ip6.arpa']] as [$id, $type, $prefix, $len, $full]) {
+    $n0 = $count();
+    $r = $createRev($a, $type, $prefix, $len);
+    $t = toasts($a);
+    $ok($r['status'] === 302 && in_array('error: Der Zonenname darf nicht mit einem Punkt enden.', $t, true) && $count() === $n0 && zoneE($full) === false, $id,
+        "Reverse-Präfix '$prefix' ($type) mit abschließendem Punkt abgelehnt, keine Zone angelegt: " . json_encode([$r['status'], $t], JSON_UNESCAPED_UNICODE));
+}
 
 // V2: Großbuchstaben bleiben zulässig
 $r = $create($a, 'Gross.E158.test');
@@ -110,12 +129,16 @@ $cases = [
     ['a.e158.test', 'forward', true, []],
     ['A.E158.Test', 'forward', true, []],
     ['10.10', 'reverse_ipv4', true, []],
+    ['10.10.', 'reverse_ipv4', true, ['ERR_ZONE_NAME_TRAILING_DOT']],            // Review E128, Punkt 3
+    ['0.0.8.b.d.0.1.0.0.2', 'reverse_ipv6', true, []],
+    ['0.0.8.b.d.0.1.0.0.2.', 'reverse_ipv6', true, ['ERR_ZONE_NAME_TRAILING_DOT']],
+    ['10.10.', 'reverse_ipv4', false, []],                                         // Bearbeitung: keine Namensprüfung
     ['a.e158.test.', 'forward', false, []],   // Bearbeitung bestehender Zone: Name wird nicht geprüft
     ['', 'forward', true, ['ERR_ZONE_EMPTY', 'ERR_ZONE_NAME_INVALID']],
 ];
 $bad = [];
 foreach ($cases as [$name, $type, $req, $want]) {
-    $in = $base + ['zone_prefix' => $name, 'type' => $type] + ($type === 'reverse_ipv4' ? ['prefix_length' => '24'] : []);
+    $in = $base + ['zone_prefix' => $name, 'type' => $type] + ($type === 'reverse_ipv4' ? ['prefix_length' => '24'] : ($type === 'reverse_ipv6' ? ['prefix_length' => '48'] : []));
     $got = array_values(array_filter(validateZoneInput($in, $req), fn($e) => str_starts_with($e, 'ERR_ZONE_NAME') || $e === 'ERR_ZONE_EMPTY'));
     if ($got !== $want) {
         $bad[] = "$name/$type/" . ($req ? 'neu' : 'bearbeiten') . ' → ' . json_encode($got);

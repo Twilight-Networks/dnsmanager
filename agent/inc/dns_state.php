@@ -391,14 +391,16 @@ function dnsManagedZonePath(array $config, string $zoneName): string {
 
 /**
  * E128 (E154): Ist $path ein verwalteter Pfad derselben Zone in irgendeiner Schreibweise? Das heißt: unmittelbar in
- * zone_data_dir, Dateiname db.<X> und dnsNormName(X) = $zone (Großbuchstaben bzw. abschließender Punkt in X zulässig).
- * Reiner Zeichenkettenvergleich ohne Dateisystemzugriff.
+ * zone_data_dir, Dateiname db.<X> und dnsNormName(X) = $zone (Großbuchstaben bzw. genau EIN abschließender Punkt in X
+ * zulässig; mehrere abschließende Punkte sind keine Schreibweise derselben Zone – Review E128, Punkt 4; dnsNormName()
+ * selbst bleibt unverändert). Reiner Zeichenkettenvergleich ohne Dateisystemzugriff.
  */
 function dnsIsManagedPathOf(array $config, string $path, string $zone): bool {
     $base = basename($path);
+    $x = substr($base, 3);
 
     return dirname($path) === rtrim((string)$config['zone_data_dir'], '/') && str_starts_with($base, 'db.')
-        && dnsNormName(substr($base, 3)) === $zone;
+        && !str_ends_with($x, '..') && dnsNormName($x) === $zone;
 }
 
 /**
@@ -414,6 +416,11 @@ function dnsIsManagedPathOf(array $config, string $path, string $zone): bool {
 function dnsZoneConfigState(array $config, string $zone, array $proof, ?string $managedPath = null): array {
     if ($proof['state'] !== 'ok') {
         return ['state' => 'undeterminable', 'reason' => $proof['reason'], 'ancestor' => null];
+    }
+    // E128 (E154, Review Punkt 4): ein übergebener Pfad muss ein verwalteter Pfad derselben Zone sein – geprüft vor der
+    // Auswertung der Einträge, damit auch eine (noch) nicht konfigurierte Zone mit ungültiger Pfadidentität fail-closed ist
+    if ($managedPath !== null && !dnsIsManagedPathOf($config, $managedPath, $zone)) {
+        return ['state' => 'undeterminable', 'reason' => 'zone_file_mismatch', 'ancestor' => null];
     }
     $ancestor = null;
     $entries = [];
@@ -446,9 +453,6 @@ function dnsZoneConfigState(array $config, string $zone, array $proof, ?string $
     }
     $file = dnsResolveConfPath((string)$opts['file'][0], $proof['directory']);
     $managed = $managedPath ?? dnsManagedZonePath($config, $zone);
-    if (!dnsIsManagedPathOf($config, $managed, $zone)) {
-        return $u('zone_file_mismatch');
-    }
     $realDir = realpath(dirname($managed));
     if ($file === null || $file !== $managed || $realDir === false || realpath(dirname($file)) !== $realDir) {
         return $u('zone_file_mismatch');
