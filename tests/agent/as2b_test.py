@@ -557,7 +557,10 @@ MUTATIONS = [
     ('MV01 verified ohne K = ja', DV, [
         ("    if ($k['state'] === 'undeterminable') {", "    if (false) {"),
         ("    if ($k['state'] !== 'yes') {\n        return $r(true, true, 'unknown', 'config_not_configured');", "    if (false) {\n        return $r(true, true, 'unknown', 'config_not_configured');"),
-        ("            if ($k['state'] === 'yes') {\n                $d = dnsServedState", "            if (true) {\n                $d = dnsServedState")], None, 'mv_upper', 'DL'),
+        # beide Aufrufstellen (verifyLoaded, verifyLoadedOnce seit AS4b); der frühere Anker war seit AS4b nicht mehr eindeutig
+        ("            }\n            if ($k['state'] === 'yes') {\n                $d = dnsServedState", "            }\n            if (true) {\n                $d = dnsServedState"),
+        ("verifyConfigTransient($k['reason']);\n            if ($k['state'] === 'yes') {\n                $d = dnsServedState",
+         "verifyConfigTransient($k['reason']);\n            if (true) {\n                $d = dnsServedState")], None, 'mv_upper', 'DL'),
     ('MV02 Serial-Vergleich entfernt', DV, "        return $d['serial'] === $f['serial'] ? $r(true, true, 'verified', null)",
      "        return true ? $r(true, true, 'verified', null)", 'mv_differs', 'DLL'),
     ('MV03 absent ohne erfolgreichen Reload', DV, [
