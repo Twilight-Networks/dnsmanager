@@ -41,6 +41,7 @@ require_once __DIR__ . '/MonitoringNotifier.php';
 require_once __DIR__ . '/ZoneVerifyBackend.php';
 require_once __DIR__ . '/../publish/AgentResponseParser.php';
 require_once __DIR__ . '/../publish/ServerVerificationStore.php';
+require_once __DIR__ . '/../publish/SerialReferenceStore.php';
 require_once __DIR__ . '/../publish/PublishLedger.php';
 
 final class MonitoringService
@@ -67,9 +68,14 @@ final class MonitoringService
      * Monitoring-Lauf.
      *
      * Meldungen (in Ablaufreihenfolge): server_check_failed (serverId, detail), zone_check_failed (zoneName,
-     * serverId, detail), mail_failed (errors), zuletzt genau eine monitoring.result mit status
-     * ok | mail_error | locked | lock_failed sowie servers, zoneChecks, removedOrphans, mailOutput.
+     * serverId, detail), serial_reference_lost (lossMarked, lost, detail), mail_failed (errors), zuletzt genau eine
+     * monitoring.result mit status ok | error | mail_error | locked | lock_failed sowie servers, zoneChecks,
+     * removedOrphans, mailOutput, l3.
      * ok = true nur bei status ok (wie bisher Exit-Code 0).
+     * AS5 (Abschlusskorrektur 1): Sind Serial-Referenzen nicht zuverlässig gespeichert (serial_reference_lost), endet der
+     * Lauf mit status error – auch bei zusätzlichem E-Mail-Fehler (beide Meldungen bleiben erhalten). Bereinigung und
+     * Benachrichtigungen laufen trotzdem vollständig. Fehler einzelner Server- und Zonendiagnosen ändern den Status wie
+     * bisher nicht.
      */
     public function run(int $lockWaitSeconds = 0): ServiceResult
     {
@@ -134,8 +140,18 @@ final class MonitoringService
                 }
             }
 
-            // AS4b: L3-Beobachtung (zone_verify) nach dem Ordnungsvertrag; Fehler ändern das Monitoring-Ergebnis nicht
+            // AS4b: L3-Beobachtung (zone_verify) nach dem Ordnungsvertrag; Fehler ändern das Monitoring-Ergebnis nicht –
+            // ausgenommen nicht zuverlässig gespeicherte Serial-Referenzen (AS5: status error, siehe unten)
             $report['l3'] = $this->observeL3($rows);
+            // AS5 (Review Punkt 3): nicht gespeicherte Serial-Referenzen nie still – eigene Meldung (Logzeile im Adapter)
+            $l3s = $report['l3']['stored'] ?? null;
+            $serialLost = ($report['l3']['status'] ?? '') === 'error' || (is_array($l3s) && (($l3s['lossMarked'] ?? 0) > 0 || ($l3s['lost'] ?? 0) > 0));
+            if ($serialLost) {
+                $m[] = new ServiceMessage('error', 'monitoring.serial_reference_lost', [
+                    'lossMarked' => (int)($l3s['lossMarked'] ?? 0), 'lost' => (int)($l3s['lost'] ?? 0),
+                    'detail' => (string)($report['l3']['detail'] ?? ''),
+                ]);
+            }
 
             // Verwaiste Zonendiagnosen bereinigen (eine Anweisung statt N+1)
             $report['removedOrphans'] = $this->cleanupOrphanedZoneDiagnostics();
@@ -145,10 +161,10 @@ final class MonitoringService
             $report['mailOutput'] = $mail['output'];
             if ($mail['status'] !== 'ok') {
                 $m[] = new ServiceMessage('error', 'monitoring.mail_failed', ['errors' => $mail['errors']]);
-                return self::finish($m, $report, 'mail_error');
+                return self::finish($m, $report, $serialLost ? 'error' : 'mail_error');
             }
 
-            return self::finish($m, $report, 'ok');
+            return self::finish($m, $report, $serialLost ? 'error' : 'ok');
         } finally {
             try {
                 $this->pdo->prepare('SELECT RELEASE_LOCK(?)')->execute([self::LOCK_NAME]);
@@ -247,7 +263,7 @@ final class MonitoringService
             }
             $stored = $this->storeUnderPublishLock($watermark, $items);
 
-            return ['status' => $stored === null ? 'discarded' : 'ok', 'watermark' => $watermark, 'queried' => count($candidates),
+            return ['status' => $stored['discarded'] ? 'discarded' : 'ok', 'watermark' => $watermark, 'queried' => count($candidates),
                 'noObservation' => $skipped, 'invalid' => count($invalid), 'invalidPairs' => $invalid, 'stored' => $stored];
         } catch (Throwable $e) {
             $this->rollbackIfActive();
@@ -255,38 +271,95 @@ final class MonitoringService
         }
     }
 
-    /** Wasserstand W unter dem Publish-Lock (0 s); null = Lock belegt (Lauf aktiv) */
+    /**
+     * Wasserstand W unter dem Publish-Lock (0 s); null = Lock belegt (Lauf aktiv).
+     *
+     * AS5 (Abschlusskorrektur 2): Die Epoche entsteht bereits hier unter demselben Lock (ensureEpoch(W)), also vor jeder
+     * Agentenabfrage. Ein Fehler wird nicht verschluckt (Ausnahme ⇒ keine Abfrage, L3-Status error); der Lock wird in
+     * jedem Fall freigegeben. storeUnderPublishLock() ruft ensureEpoch() idempotent erneut auf.
+     */
     private function watermarkUnderPublishLock(): ?int
     {
         if ((int)$this->pdo->query("SELECT GET_LOCK('" . PublishLedger::MAIN_LOCK . "', 0)")->fetchColumn() !== 1) {
             return null;
         }
         try {
-            return (int)$this->pdo->query('SELECT COALESCE(MAX(id), 0) FROM publish_runs')->fetchColumn();
+            $watermark = (int)$this->pdo->query('SELECT COALESCE(MAX(id), 0) FROM publish_runs')->fetchColumn();
+            (new SerialReferenceStore($this->pdo))->ensureEpoch($watermark);
+
+            return $watermark;
         } finally {
             $this->pdo->query("SELECT RELEASE_LOCK('" . PublishLedger::MAIN_LOCK . "')")->fetchColumn();
         }
     }
 
     /**
-     * Speicherung unter dem Publish-Lock nach erneuter Prüfung des Wasserstands; null = verworfen.
+     * Speicherung unter dem Publish-Lock nach erneuter Prüfung des Wasserstands.
      *
-     * @return array<string, int>|null
+     * AS5 (Review Punkt 3): Die Epoche entsteht vor beiden Zweigen (erster AS5-Schreibvorgang, Wasserstand W). Bei
+     * verändertem Wasserstand bzw. belegtem Publish-Lock werden die Messwerte ungeordnet festgehalten (D23); scheitert das,
+     * wird je Paar eine Verlustmarke geschrieben; scheitert auch diese, wird der Verlust gezählt und vom Monitoring als
+     * Fehler gemeldet (Logzeile, nie still). Im Normalzweig gelten dieselben Regeln über den ServerVerificationStore.
+     *
+     * @return array{discarded: bool, stored?: int, stale?: int, failed?: int, uncertain: int, lossMarked: int, lost: int}
      */
-    private function storeUnderPublishLock(int $watermark, array $items): ?array
+    private function storeUnderPublishLock(int $watermark, array $items): array
     {
-        if ((int)$this->pdo->query("SELECT GET_LOCK('" . PublishLedger::MAIN_LOCK . "', 0)")->fetchColumn() !== 1) {
-            return null;
-        }
+        $refs = new SerialReferenceStore($this->pdo);
+        $locked = (int)$this->pdo->query("SELECT GET_LOCK('" . PublishLedger::MAIN_LOCK . "', 0)")->fetchColumn() === 1;
         try {
-            if ((int)$this->pdo->query('SELECT COALESCE(MAX(id), 0) FROM publish_runs')->fetchColumn() !== $watermark) {
-                return null;
+            if ($locked) {
+                $refs->ensureEpoch($watermark);   // AS5: idempotente Absicherung (Epoche entsteht bereits mit W)
             }
+            if (!$locked || (int)$this->pdo->query('SELECT COALESCE(MAX(id), 0) FROM publish_runs')->fetchColumn() !== $watermark) {
+                return ['discarded' => true] + $this->keepUncertain($refs, $watermark, $items);
+            }
+            $r = (new ServerVerificationStore($this->pdo, null, $refs))->recordMonitoring($watermark, $items);
 
-            return (new ServerVerificationStore($this->pdo))->recordMonitoring($watermark, $items);
+            return ['discarded' => false, 'stored' => $r['stored'], 'stale' => $r['stale'], 'failed' => $r['failed'],
+                'uncertain' => 0, 'lossMarked' => $r['failed'], 'lost' => $r['lost']];
         } finally {
-            $this->pdo->query("SELECT RELEASE_LOCK('" . PublishLedger::MAIN_LOCK . "')")->fetchColumn();
+            if ($locked) {
+                $this->pdo->query("SELECT RELEASE_LOCK('" . PublishLedger::MAIN_LOCK . "')")->fetchColumn();
+            }
         }
+    }
+
+    /**
+     * AS5 (D23, Review Punkt 3): Messwerte ohne gesicherte Ordnung festhalten; je Paar Verlustmarke, falls das scheitert.
+     *
+     * @return array{uncertain: int, lossMarked: int, lost: int}
+     */
+    private function keepUncertain(SerialReferenceStore $refs, int $watermark, array $items): array
+    {
+        $n = ['uncertain' => 0, 'lossMarked' => 0, 'lost' => 0];
+        foreach ($items as $it) {
+            try {
+                $refs->recordUncertain('monitoring', $watermark, null, (int)$it['zoneId'], (string)$it['zoneName'],
+                    (int)$it['serverId'], (string)$it['serverName'], self::refObs($it['obs']));
+                $n['uncertain']++;
+            } catch (Throwable $e) {
+                try {
+                    $refs->recordLoss($watermark, null, (int)$it['zoneId'], (string)$it['zoneName'], (int)$it['serverId'],
+                        (string)$it['serverName'], 'monitoring_not_stored', false);
+                    $n['lossMarked']++;
+                } catch (Throwable $e2) {
+                    $n['lost']++;
+                }
+            }
+        }
+
+        return $n;
+    }
+
+    /** AS5: Beobachtung im Format des SerialReferenceStore (Felder wie im Verification Store) */
+    private static function refObs(array $obs): array
+    {
+        $state = (string)$obs['state'];
+
+        return ['state' => $state, 'reason' => $obs['reason'] ?? null, 'served' => $obs['served'] ?? null,
+            'fileSerial' => in_array($state, ['still_served', 'absent'], true) ? null : ($obs['fileSerial'] ?? null),
+            'fileHash' => in_array($state, ['still_served', 'absent'], true) ? null : ($obs['fileHash'] ?? null)];
     }
 
     /**
