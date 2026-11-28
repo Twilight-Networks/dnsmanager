@@ -204,6 +204,11 @@ function verifyFinalize(?array $final, ?array $lastComplete): array {
  * K = ja, deren verwaltete Datei genau zone_data_dir/db.<base> ist. Nur bei genau einem Kandidaten wird der Name
  * verwendet; keine Ableitung aus dem Dateinamen.
  *
+ * E128 (E156): Der Name stammt aus der Zonenanweisung, deren file genau auf zone_data_dir/db.<base> auflöst; genau eine
+ * solche Anweisung (mehrere ⇒ zone_name_ambiguous), und K mit genau diesem Pfad = ja (dnsZoneConfigState prüft dabei,
+ * dass db.<base> ein verwalteter Pfad derselben Zone ist). Großbuchstaben und abschließender Punkt im Basisnamen werden so
+ * aufgelöst, ohne den Namen aus dem Dateinamen abzuleiten.
+ *
  * @param array<int, string> $bases Basisnamen der verwaisten .conf-Dateien
  *
  * @return array<string, array{name: ?string, reason: ?string}>
@@ -216,21 +221,28 @@ function verifyOrphanNames(array $config, array $proof, array $bases): array {
             $out[$base] = ['name' => null, 'reason' => verifyNotStarted($proof['reason']) ? 'budget_exhausted' : 'config_undeterminable'];
             continue;
         }
-        $target = rtrim((string)$config['zone_data_dir'], '/') . '/db.' . $base;
-        $cands = [];
-        foreach ($proof['list'] as [$n]) {
-            if ($n === '' || in_array($n, $cands, true) || dnsManagedZonePath($config, $n) !== $target) {
-                continue;
-            }
-            if (dnsZoneConfigState($config, $n, $proof)['state'] === 'yes') {
-                $cands[] = $n;
+        $target = verifyOrphanTarget($config, $base);
+        $stmts = [];
+        foreach ($proof['zones'] as $z) {
+            if ($z[0] !== '' && $z[1] === 'IN' && count($z[2]['file'] ?? []) === 1
+                && dnsResolveConfPath((string)$z[2]['file'][0], $proof['directory']) === $target) {
+                $stmts[] = $z[0];
             }
         }
-        $out[$base] = count($cands) === 1 ? ['name' => $cands[0], 'reason' => null]
-            : ['name' => null, 'reason' => $cands === [] ? 'zone_name_unresolved' : 'zone_name_ambiguous'];
+        if (count($stmts) > 1) {
+            $out[$base] = ['name' => null, 'reason' => 'zone_name_ambiguous'];
+            continue;
+        }
+        $out[$base] = $stmts !== [] && dnsZoneConfigState($config, $stmts[0], $proof, $target)['state'] === 'yes'
+            ? ['name' => $stmts[0], 'reason' => null] : ['name' => null, 'reason' => 'zone_name_unresolved'];
     }
 
     return $out;
+}
+
+/** E128 (E156): verwalteter Pfad einer verwaisten .conf (Basisname ist bereits safeZoneName-konform) */
+function verifyOrphanTarget(array $config, string $base): string {
+    return rtrim((string)$config['zone_data_dir'], '/') . '/db.' . $base;
 }
 
 // ------------------------------------------------------------------------------------------------------------------
@@ -260,7 +272,8 @@ function verifyLoaded(array $config, string $zoneName, float $reloadEnd): array 
         $v['reason'] = 'zone_name_invalid';
         return $v;
     }
-    // Verwaltete Datei wie in zone_sync aus dem Namen der Anfrage (Dateiname), K aus dem normalisierten Namen
+    // Verwaltete Datei wie in zone_sync aus dem Namen der Anfrage (Dateiname); K und D mit dem normalisierten Namen, K
+    // prüft gegen genau diesen Pfad (E128, E155)
     $path = dnsManagedZonePath($config, $zoneName);
     $f = null;
     $proof = null;
@@ -281,7 +294,8 @@ function verifyLoaded(array $config, string $zoneName, float $reloadEnd): array 
         if (!verifyFileTransient($f) && $f['state'] === 'valid') {
             if ($k === null || $kTransient) {
                 $proof = dnsConfigProof($config, true);
-                $k = dnsZoneConfigState($config, $zone, $proof);
+                // E128 (E155): K gegen denselben verwalteten Pfad wie der Dateizustand (Schreibweise der Anfrage)
+                $k = dnsZoneConfigState($config, $zone, $proof, $path);
                 $kTransient = $k['state'] === 'undeterminable' && verifyConfigTransient($k['reason']);
             }
             if ($k['state'] === 'yes') {
@@ -422,7 +436,8 @@ function verifyRemoved(array $config, array $names, string $reloadStatus, float 
             // Rundenspeicher der Kontrollzone: neu je Runde, gebunden an den Nachweis dieser Runde
             $cache = [];
             foreach ($pending as $base => $name) {
-                $k = dnsZoneConfigState($config, $name, $proof);
+                // E128 (E156): K mit dem verwalteten Pfad der verwaisten .conf
+                $k = dnsZoneConfigState($config, $name, $proof, verifyOrphanTarget($config, (string)$base));
                 $d = dnsServedState($config, $name, $k, $proof, $cache);
                 $o = verifyRemovedDecide(true, $k, $kTransient, $d);
                 if ($o['state'] === 'still_served') {
@@ -499,7 +514,7 @@ function verifyLoadedOnce(array $config, string $zoneName): array {
         $d = null;
         if (!verifyFileTransient($f) && $f['state'] === 'valid') {
             $proof = dnsConfigProof($config, true);
-            $k = dnsZoneConfigState($config, $zone, $proof);
+            $k = dnsZoneConfigState($config, $zone, $proof, $path);   // E128 (E155)
             $kTransient = $k['state'] === 'undeterminable' && verifyConfigTransient($k['reason']);
             if ($k['state'] === 'yes') {
                 $d = dnsServedState($config, $zone, $k, $proof);

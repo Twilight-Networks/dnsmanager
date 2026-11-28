@@ -13,12 +13,15 @@
 #      Reload gescheitert, Großbuchstaben)
 #   R  zone_cleanup: absent / still_served / unknown (ohne und mit Elternzone, große Zone, weiter konfiguriert, Reload
 #      gescheitert, Kontrollzone fehlt, Großbuchstaben, DNS blockiert, viele Zonen), Kontrollabfragen je Runde
+#   E  E128: Zonennamen mit Großbuchstaben, abschließendem Punkt, beidem und Reverse mit Großbuchstaben – zone_sync
+#      (Erst- und Folgeveröffentlichung, enforce und observe), conf_sync verified, zone_verify verified, Cleanup aufgelöst;
+#      abweichende Schreibweise und x.test/x.test. weiter fail-closed; unzulässiger Name weiter 400
 #   B  Zeitbudget: Eintrittsschwelle des Vorabnachweises knapp unter/über 20 s, größter Verbrauch, späte Sperre, Sperre
 #      während der Nachverifikation gehalten, jeder Aufruf < 25 s
-#   M  Mutationsproben MV01–MV16 (Live-Szenario und reine Tests gegen die mutierte Kopie)
+#   M  Mutationsproben MV01–MV24 (Live-Szenario und reine Tests gegen die mutierte Kopie)
 #   Z  Rückbau
 #
-# Aufruf (root): as2b_test.py --src <Checkout> --out <Ergebnisverzeichnis> [--groups VNRBM]
+# Aufruf (root): as2b_test.py --src <Checkout> --out <Ergebnisverzeichnis> [--groups VNREBM]
 
 import argparse
 import base64
@@ -129,8 +132,107 @@ def keep_list(state, extra=()):
     return sorted(set(state['zones']) | {z for z in present if z not in extra})
 
 
+def cs_other_spelling(a, name, other, serial):
+    """E128: verwaltete Dateien db.<name> und db.<other> (gleiche Zone, gleiche Serial); die Konfiguration von <name>
+    verweist auf db.<other>. Die Zone wird ausgeliefert, K für die Anfrage <name> bleibt unbestimmbar."""
+    put_managed_raw(name, zone_text(name.rstrip('.').lower(), serial))
+    put_managed_raw(other, zone_text(name.rstrip('.').lower(), serial))
+    text = f'zone "{name}" {{\n    type master;\n    file "{ZONES}/db.{other}";\n    \n}};'
+    return a.cs(name, text=text)
+
+
+def norm(name):
+    return name.rstrip('.').lower()
+
+
+def zsn(a, name, serial):
+    """zone_sync mit Zoneninhalt zum normalisierten Namen (wie der Core: absolute Namen ohne doppelten Punkt)."""
+    return a.zs(name, serial, raw=zone_text(norm(name), serial))
+
+
 def timing(tid, r):
     TIMINGS.append((tid, r['dt'], v(r).get('rounds'), v(r).get('elapsed_ms'), v(r).get('window_ms')))
+
+
+# ------------------------------------------------------------------------------------------------------------------
+# Gruppe E – E128: Identität normalisiert, verwalteter Pfad aus der Schreibweise der Anfrage (E154–E156)
+# ------------------------------------------------------------------------------------------------------------------
+E_NAMES = [('E1Up.as2b-solo.test', 'Großbuchstaben'), ('e2dot.as2b-solo.test.', 'abschließender Punkt'),
+           ('E3Both.as2b-solo.TEST.', 'Großbuchstaben und Punkt'), ('C.B.A.3.ip6.arpa', 'Reverse mit Großbuchstaben')]
+
+
+def group_e(a, state):
+    G = 'E'
+    a.config('enforce')
+    for i, (n, what) in enumerate(E_NAMES, 1):
+        z = norm(n)
+        r = zsn(a, n, 1)
+        sc = j(r, 'serial_check') or {}
+        check(G, f'E{i}a T1 Erstveröffentlichung ({what}, enforce) ⇒ übernommen', r['status'] == 200 and sc.get('decision') == 'accept'
+              and os.path.exists(managed(n)), json.dumps([r['status'], j(r, 'code'), sc]))
+        r = a.cs(n)
+        wait_serial(z, 1)
+        vv = v(r)
+        check(G, f'E{i}b T5 conf_sync ({what}) ⇒ verified', r['status'] == 200 and vv.get('state') == 'verified' and vv.get('zone') == z
+              and vv.get('file_serial') == 1 and vv.get('served_serial') == 1 and vv.get('file_sha256') == sha(managed(n))
+              and vv.get('config_state') == 'yes', json.dumps(vv))
+        r = zsn(a, n, 2)
+        sc = j(r, 'serial_check') or {}
+        ok_sync = wait_serial(z, 2)
+        check(G, f'E{i}c T2 Folgeveröffentlichung ({what}, enforce, K = ja) ⇒ übernommen, Datei-Serial 1 newer', r['status'] == 200
+              and sc.get('decision') == 'accept' and sc.get('file_state') == 'valid' and sc.get('file_serial') == 1 and sc.get('cmp_file') == 'newer'
+              and sc.get('config_state') == 'yes' and sc.get('served_serial') == 1 and ok_sync, json.dumps([r['status'], j(r, 'code'), sc]))
+        r = a.cs(n)
+        check(G, f'E{i}d T5 conf_sync nach Folgeveröffentlichung ({what}) ⇒ verified 2', v(r).get('state') == 'verified'
+              and v(r).get('served_serial') == 2, json.dumps(v(r)))
+        r = a.req('zones/zone_verify.php', {'zone_name': n})
+        vv = v(r)
+        check(G, f'E{i}e T6 zone_verify ({what}) ⇒ verified', r['status'] == 200 and vv.get('state') == 'verified' and vv.get('zone') == z
+              and vv.get('file_serial') == 2 and vv.get('served_serial') == 2, json.dumps([r['status'], vv]))
+    a.config('observe')
+    for i, (n, what) in enumerate(E_NAMES[:3], 1):
+        r = zsn(a, n, 3)
+        sc = j(r, 'serial_check') or {}
+        check(G, f'E{i}f T2 Folgeveröffentlichung ({what}, observe) ⇒ übernommen', r['status'] == 200 and sc.get('decision') == 'accept'
+              and wait_serial(norm(n), 3), json.dumps([r['status'], j(r, 'code'), sc]))
+    a.config('enforce')
+    # T3: Anfrage in anderer Schreibweise als die installierte Konfiguration ⇒ fail-closed, nichts geschrieben
+    m = 'E4Mis.as2b-solo.test'
+    zsn(a, m, 1)
+    a.cs(m)
+    wait_serial(norm(m), 1)
+    before = sha(managed(m))
+    r = zsn(a, 'E4MIS.as2b-solo.test', 2)
+    check(G, 'E05 T3 abweichende Schreibweise der Anfrage ⇒ 503 served_state_unknown, keine Datei, Bestand unverändert', r['status'] == 503
+          and j(r, 'code') == 'served_state_unknown' and not os.path.exists(managed('E4MIS.as2b-solo.test')) and sha(managed(m)) == before
+          and dig(norm(m))['serial'] == 1, json.dumps([r['status'], j(r, 'code'), j(r, 'serial_check')]))
+    # T4: x.test installiert, Anfrage x.test. ⇒ fail-closed; conf_sync der zweiten Schreibweise ⇒ doppelte Zone, Rollback
+    x = 'e6amb.as2b-solo.test'
+    zsn(a, x, 1)
+    a.cs(x)
+    wait_serial(x, 1)
+    before = (sha(managed(x)), sha(ZONESCONF))
+    r = zsn(a, x + '.', 2)
+    check(G, 'E06 T4 x.test installiert, zone_sync x.test. ⇒ 503 served_state_unknown, verwaltete Datei von x.test unverändert', r['status'] == 503
+          and j(r, 'code') == 'served_state_unknown' and not os.path.exists(managed(x + '.')) and sha(managed(x)) == before[0]
+          and dig(x)['serial'] == 1, json.dumps([r['status'], j(r, 'code')]))
+    put_managed_raw(x + '.', zone_text(x, 2))
+    r = a.cs(x + '.')
+    check(G, 'E07 T4 conf_sync x.test. neben x.test ⇒ abgewiesen (doppelte Zone), zones.conf unverändert, nie verified', r['status'] != 200
+          and v(r).get('state') != 'verified' and sha(ZONESCONF) == before[1] and not os.path.exists(f'{CONFDIR}/{x}..conf')
+          and dig(x)['serial'] == 1, json.dumps([r['status'], j(r, 'code'), j(r, 'effect'), v(r)]))
+    os.unlink(managed(x + '.'))
+    # T11: unzulässige Namen weiterhin abgelehnt
+    r = zsn(a, 'a..b.as2b-solo.test', 1)
+    check(G, 'E08 T11 unzulässiger Name ⇒ 400 zone_name_invalid', r['status'] == 400 and j(r, 'code') == 'zone_name_invalid', json.dumps([r['status'], j(r, 'code')]))
+    # T7: Cleanup löst die Namen über die Konfiguration auf und weist die Entfernung nach
+    gone = [n for n, _ in E_NAMES] + [m, x]
+    r = a.cl(keep_list(state, gone))
+    res = zr(r)
+    bad = [n for n in gone if res.get(n, {}).get('name') != norm(n) or res.get(n, {}).get('served') != 'absent'
+           or os.path.exists(managed(n)) or os.path.exists(f'{CONFDIR}/{n}.conf') or dig(norm(n))['serial'] is not None]
+    check(G, 'E09 T7 Cleanup: Namen aufgelöst (Großbuchstaben, Punkt, beides, Reverse, abweichend installiert) ⇒ absent, Dateien entfernt',
+          r['status'] == 200 and bad == [], json.dumps([bad, res]))
 
 
 # ------------------------------------------------------------------------------------------------------------------
@@ -240,12 +342,12 @@ def group_n(a, state):
           and j(r, 'effect') == 'applied' and v(r).get('state') == 'unknown' and v(r).get('reason') == 'reload_timeout'
           and v(r).get('rounds') == 0, json.dumps(v(r)))
     rndc_reload()
-    # Großbuchstaben (E128): verwalteter Pfad passt nicht zum normalisierten Namen ⇒ unknown, nie verified
+    # E128: Konfiguration verweist auf eine andere Schreibweise der verwalteten Datei ⇒ unknown, nie verified (bis E128 galt
+    # das für jede Zone mit Großbuchstaben; deren positiver Nachweis steht jetzt in Gruppe E)
     up = 'Up.as2b-solo.test'
-    put_managed_raw(up, zone_text(up.lower(), 1))
-    r = a.cs(up)
-    check(G, 'N08 Großbuchstaben ⇒ unknown (K unbestimmbar)', v(r).get('state') == 'unknown' and v(r).get('reason') == 'config_zone_file_mismatch'
-          and dig(up.lower())['serial'] == 1, json.dumps(v(r)))
+    r = cs_other_spelling(a, up, 'UP.as2b-solo.test', 1)
+    check(G, 'N08 abweichende Schreibweise der verwalteten Datei ⇒ unknown (K unbestimmbar)', v(r).get('state') == 'unknown'
+          and v(r).get('reason') == 'config_zone_file_mismatch' and dig(up.lower())['serial'] == 1, json.dumps(v(r)))
 
 
 # ------------------------------------------------------------------------------------------------------------------
@@ -323,13 +425,12 @@ def group_r(a, state):
     check(G, 'R05 Kontrollzone fehlt ⇒ unknown (kein absent aus REFUSED allein), keine Kontrollabfrage gezählt', zr(r).get(r5, {}).get('served') == 'unknown'
           and zr(r)[r5]['served_reason'] == 'control_zone_missing' and v(r).get('rounds') == 1 and v(r).get('control_queries') == 0,
           json.dumps([zr(r), v(r)]))
-    # Großbuchstaben ⇒ Name nicht eindeutig ⇒ unknown (keine Ableitung aus dem Dateinamen)
-    up = 'Up.as2b-solo.test'
-    if not os.path.exists(f'{CONFDIR}/{up}.conf'):
-        put_managed_raw(up, zone_text(up.lower(), 1))
-        a.cs(up)
+    # E128: verwaiste .conf, deren Anweisung auf eine andere Schreibweise der Datei verweist ⇒ Name nicht eindeutig ⇒ unknown
+    # (keine Ableitung aus dem Dateinamen; Zonen mit Großbuchstaben selbst werden in Gruppe E aufgelöst)
+    up = 'Up6.as2b-solo.test'
+    cs_other_spelling(a, up, 'UP6.as2b-solo.test', 1)
     r = a.cl(keep_list(state, [up]))
-    check(G, 'R06 Großbuchstaben ⇒ zone_name_unresolved', zr(r).get(up, {}).get('name') is None
+    check(G, 'R06 abweichende Schreibweise ⇒ zone_name_unresolved', zr(r).get(up, {}).get('name') is None
           and zr(r)[up]['served'] == 'unknown' and zr(r)[up]['served_reason'] == 'zone_name_unresolved', json.dumps(zr(r)))
     # DNS blockiert
     r7 = 'r7.as2b-solo.test'
@@ -442,6 +543,17 @@ DV = 'agent/inc/dns_verify.php'
 DS = 'agent/inc/dns_state.php'
 CS = 'agent/api/v1/zones/conf_sync.php'
 MUTATIONS = [
+    # E128 (E154–E157)
+    ('MV20 K mit dem Pfad aus dem normalisierten Namen (E154/E155)', DS, "    $managed = $managedPath ?? dnsManagedZonePath($config, $zone);",
+     "    $managed = dnsManagedZonePath($config, $zone);", 'mv_e128', 'E'),
+    ('MV21 Name verwaister Dateien über den normalisierten Pfad (E156)', DV, "dnsZoneConfigState($config, $stmts[0], $proof, $target)",
+     "dnsZoneConfigState($config, $stmts[0], $proof)", 'mv_e128_cl', 'E'),
+    ('MV22 Pfadprüfung in K entfernt', DS, "    if ($file === null || $file !== $managed || $realDir === false || realpath(dirname($file)) !== $realDir) {",
+     "    if ($file === null || $realDir === false) {", 'mv_e128_mis', 'E'),
+    ('MV23 Identitätsprüfung des übergebenen Pfads entfernt (E154)', DS, "    if (!dnsIsManagedPathOf($config, $managed, $zone)) {\n        return $u('zone_file_mismatch');\n    }\n",
+     "", None, 'E'),
+    ('MV24 verwaltete Kontrollzone in anderer Schreibweise nicht erkannt (E157)', DS,
+     "\n        || dnsIsManagedPathOf($config, $file, $zone) || dnsManagedConfOf($config, $zone)) {", ") {", None, 'E'),
     ('MV01 verified ohne K = ja', DV, [
         ("    if ($k['state'] === 'undeterminable') {", "    if (false) {"),
         ("    if ($k['state'] !== 'yes') {\n        return $r(true, true, 'unknown', 'config_not_configured');", "    if (false) {\n        return $r(true, true, 'unknown', 'config_not_configured');"),
@@ -459,8 +571,10 @@ MUTATIONS = [
     ('MV07 Kontrollzonen-Speicher über Runden', DV, "            $cache = [];\n", "            static $cache = [];\n", None, 'L'),
     ('MV08 Kontrollabfrage je Zone', DS, "        if ($round !== null && isset($round['control']) && ($round['proof'] ?? null) === $proof) {",
      "        if (false) {", 'mv_absent', 'C'),
-    ('MV09 Zonenname aus dem Dateinamen', DV, "        $out[$base] = count($cands) === 1 ? ['name' => $cands[0], 'reason' => null]",
-     "        $out[$base] = true ? ['name' => dnsNormName($base) ?? $base, 'reason' => null]", 'mv_upper_cl', 'N'),
+    ('MV09 Zonenname aus dem Dateinamen', DV,
+     "        $out[$base] = $stmts !== [] && dnsZoneConfigState($config, $stmts[0], $proof, $target)['state'] === 'yes'\n"
+     "            ? ['name' => $stmts[0], 'reason' => null] : ['name' => null, 'reason' => 'zone_name_unresolved'];",
+     "        $out[$base] = ['name' => dnsNormName($base) ?? $base, 'reason' => null];", 'mv_upper_cl', 'NE'),
     ('MV10 Fenster ohne Grenze', DV, "    return min($reloadEnd + VERIFY_WINDOW, $tw - VERIFY_RESPONSE_RESERVE);",
      "    return $reloadEnd + 60.0;", 'mv_window', 'W'),
     ('MV11 Abfrage nach gescheitertem Reload (conf_sync)', CS, "    $verification = $reload['status'] === 'ok'", "    $verification = true", 'mv_cs_reloadfail', None),
@@ -490,10 +604,31 @@ def mut_scenarios(a, state, name):
     G = 'MS'
     a.config('enforce')
     if name == 'mv_upper':
-        up = 'Mu.as2b-solo.test'
-        put_managed_raw(up, zone_text(up.lower(), 1))
-        r = a.cs(up)
+        # E128: abweichende Schreibweise der verwalteten Datei (Großbuchstaben selbst sind verifizierbar)
+        r = cs_other_spelling(a, 'Mu.as2b-solo.test', 'MU.as2b-solo.test', 1)
         check(G, 'upper', v(r).get('state') == 'unknown', json.dumps(v(r)))
+    elif name == 'mv_e128':
+        n = 'Me.as2b-solo.test.'
+        zsn(a, n, 1)
+        a.cs(n)
+        wait_serial(norm(n), 1)
+        r = zsn(a, n, 2)
+        r2 = a.cs(n)
+        check(G, 'e128', r['status'] == 200 and v(r2).get('state') == 'verified', json.dumps([r['status'], j(r, 'code'), v(r2)]))
+    elif name == 'mv_e128_cl':
+        n = 'Mc.as2b-solo.test'
+        zsn(a, n, 1)
+        a.cs(n)
+        wait_serial(norm(n), 1)
+        r = a.cl(keep_list(state, [n]))
+        check(G, 'e128_cl', zr(r).get(n, {}).get('name') == norm(n) and zr(r)[n]['served'] == 'absent', json.dumps(zr(r)))
+    elif name == 'mv_e128_mis':
+        n = 'Mm.as2b-solo.test'
+        zsn(a, n, 1)
+        a.cs(n)
+        wait_serial(norm(n), 1)
+        r = zsn(a, 'MM.as2b-solo.test', 2)
+        check(G, 'e128_mis', r['status'] == 503 and j(r, 'code') == 'served_state_unknown', json.dumps([r['status'], j(r, 'code')]))
     elif name == 'mv_differs':
         n = 'md.as2b-solo.test'
         install(a, n, 3)
@@ -526,9 +661,9 @@ def mut_scenarios(a, state, name):
         r = a.cl(keep_list(state, zs))
         check(G, 'absent', all(zr(r).get(n, {}).get('served') == 'absent' for n in zs) and v(r).get('control_queries') == 1, json.dumps([zr(r), v(r)]))
     elif name == 'mv_upper_cl':
+        # E128: verwaiste .conf mit Verweis auf eine andere Schreibweise der Datei ⇒ nicht aufgelöst
         up = 'Mu.as2b-solo.test'
-        put_managed_raw(up, zone_text(up.lower(), 1))
-        a.cs(up)
+        cs_other_spelling(a, up, 'MU.as2b-solo.test', 1)
         r = a.cl(keep_list(state, [up]))
         check(G, 'upper_cl', zr(r).get(up, {}).get('served') == 'unknown', json.dumps(zr(r)))
     elif name == 'mv_window':
@@ -681,7 +816,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--src', required=True)
     ap.add_argument('--out', required=True)
-    ap.add_argument('--groups', default='VNRBM')
+    ap.add_argument('--groups', default='VNREBM')
     args = ap.parse_args()
     A.OUT = args.out
     A.SRC = os.path.abspath(args.src)
@@ -706,6 +841,7 @@ def main():
             A.CURRENT[0] = g
             try:
                 {'V': lambda: group_v(a, state), 'N': lambda: group_n(a, state), 'R': lambda: group_r(a, state),
+                 'E': lambda: group_e(a, state),
                  'B': lambda: group_b(a, state), 'M': lambda: group_m(state)}[g]()
             except Exception as e:  # noqa: BLE001
                 check(g, 'AUSNAHME', False, repr(e))

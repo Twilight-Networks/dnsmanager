@@ -949,7 +949,8 @@ Zuordnung. Antwortfeld `verification`: `state`, `reason` (ggf. `last_reason`), `
 
 **Cleanup (E92, E122–E124)** – Zonennamen nur aus dem Vorabnachweis: Kandidat ist jede Zone mit K = ja, deren
 verwaltete Datei genau `<zone_data_dir>/db.<base>` ist; nur bei genau einem Kandidaten (sonst `zone_name_unresolved`
-bzw. `zone_name_ambiguous`, keine Ableitung aus dem Dateinamen). Geprüft werden alle Verwaisten (auch mit verbliebener
+bzw. `zone_name_ambiguous`, keine Ableitung aus dem Dateinamen). Seit E128 (E156): Name aus der einzigen Zonenanweisung,
+deren `file` genau auf `<zone_data_dir>/db.<base>` auflöst, mit K = ja gegen genau diesen Pfad (Abschnitt 5l). Geprüft werden alle Verwaisten (auch mit verbliebener
 Datei, da `zones.conf` sie nicht mehr einbindet).
 
 | Reload | K (nach Reload) | D (gleiche Runde) | Ergebnis |
@@ -982,7 +983,8 @@ die Klassifizierung im Core (E113) bleiben unverändert. PHP-Log `[verify]` nur 
 **Grenzen** – `verified` belegt Serial-, nicht Inhaltsgleichheit (E107). Die Herkunft einer Zonenanweisung ist aus
 `named-checkconf -px` keiner Datei zuzuordnen: Steht dieselbe Zone mit der verwalteten Datei auch anderswo in der
 Konfiguration, kann `verified` dennoch zutreffen (Fakt über die verwaltete Datei). Zonennamen mit Großbuchstaben oder
-abschließendem Punkt sind in AS2a/AS2b nicht verifizierbar (`unknown`; Folgepaket E128). Ende-zu-Ende-Reserve: Der Agent
+abschließendem Punkt waren bis E128 in AS2a/AS2b nicht verifizierbar; seit E128 gelten sie wie kanonische Namen
+(Abschnitt 5l). Ende-zu-Ende-Reserve: Der Agent
 startet nach TW keinen Prozess mehr; ob Verbindungsaufbau, TLS und Upload zusammen mit 24 s Arbeitszeit sicher unter dem
 cURL-Timeout des Core (30 s) bleiben, ist nicht garantiert und wird im Stufentest gemessen (Risiko, keine Änderung).
 
@@ -1466,6 +1468,54 @@ zufällig 8 Bit |R| ≤ 6; M Referenzmodell, E Ereignisabbildung, P Parser, A Au
 `as5_test.php` unter RR und RC (G, W, P, L, X, N, A, S, C), `migration008_test.sh` (T01–T08), `as5_mutation_test.sh`
 (C01–C31); angepasst: `as3_test.php`, `journal_worker.php`, `as4b_mutation_test.sh` (B16), Generator-Aufrufe in `tests/ui`.
 
+## 5l. Festlegungen E128 (umgesetzt): Zonenidentität und verwalteter Pfad
+
+**Ursache** – Der Agent bildete den verwalteten Pfad aus der Schreibweise der Anfrage (`zone_sync`: `db.<Name>`,
+`safeZoneName()` ist für DNS-Namen die Identität), verglich in `dnsZoneConfigState()` aber mit dem Pfad aus dem
+normalisierten Namen. Für Namen mit Großbuchstaben bzw. abschließendem Punkt verweist die vom Core erzeugte
+Zonenanweisung (`file "<BIND_BASE_DIR>/zones/db.<Name>"`) auf die Datei in der Schreibweise der Datenbank: K wurde
+`zone_file_mismatch` (unbestimmbar). Folgen: `zone_sync` jeder Folgeveröffentlichung in `observe`/`enforce` 503
+`served_state_unknown` (E103 Zeile 2), Nachverifikation und `zone_verify` nie `verified`, Cleanup `zone_name_unresolved`.
+
+**Entscheidung (Variante A′)** – Identität normalisiert (`dnsNormName()`: K, D, Abfragen, `verification.zone`, R2 im
+Core, Serial-Referenzen); der verwaltete Pfad bleibt der aus der gelieferten Schreibweise. Keine Änderung im Core, an
+der Datenbank, an Dateinamen oder vorhandenen Dateien; keine Migration. Fencing-, Serial- und Antwortverträge
+unverändert.
+- **E154** `dnsZoneConfigState($config, $zone, $proof, ?$managedPath)`: K vergleicht `file` mit dem übergebenen Pfad.
+  Dieser muss ein verwalteter Pfad derselben Zone sein (`dnsIsManagedPathOf()`: unmittelbar in `zone_data_dir`,
+  Dateiname `db.<X>`, `dnsNormName(X)` = Zone), sonst `zone_file_mismatch`. Ohne Angabe gilt der bisherige Pfad aus dem
+  normalisierten Namen. Alle übrigen Bedingungen (genau ein Eintrag und eine Anweisung, Typ, Optionen, Verzeichnis per
+  `realpath`) unverändert.
+- **E155** `dnsPreTransferCheck()`, `verifyLoaded()` und `verifyLoadedOnce()` berechnen den Pfad einmal aus der Anfrage
+  und verwenden ihn für Dateizustand und K derselben Prüfsequenz.
+- **E156** Namen verwaister `.conf` (Cleanup, E123 bleibt): genau eine Zonenanweisung, deren `file` auf
+  `<zone_data_dir>/db.<base>` auflöst (mehrere ⇒ `zone_name_ambiguous`), und K mit genau diesem Pfad = ja (sonst
+  `zone_name_unresolved`). Die Nachweisrunde nach dem Reload prüft K ebenfalls mit diesem Pfad. Keine Ableitung des
+  Namens aus dem Dateinamen; eine Anweisung einer fremden Zone, die auf `db.<base>` verweist, wird nicht verwendet.
+- **E157** `dnsControlZoneState()`: Die Kontrollzone gilt auch dann als verwaltet (`managed`, kein Nachweis über
+  REFUSED), wenn ihre Datei ein verwalteter Pfad in anderer Schreibweise ist oder im Konfigurationsverzeichnis eine
+  `<X>.conf` mit `dnsNormName(X)` = Kontrollzone liegt; ein nicht lesbares Konfigurationsverzeichnis gilt als verwaltet
+  (fail-closed).
+- **E158** (getrennt von E128, Web-Vertrag) `validateZoneInput()` lehnt bei der Neuanlage Zonennamen mit abschließendem
+  Punkt ab (`ERR_ZONE_NAME_TRAILING_DOT`, de/en/es); Großbuchstaben bleiben zulässig. Bearbeitungen bestehender Zonen
+  prüfen den unveränderlichen Namen nicht (`requirePrefix = false`), Altbestände mit Punkt bleiben bearbeitbar und
+  veröffentlichbar. Verhindert künftig `x.test` neben `x.test.` (die Collation der Datenbank verhindert bereits Namen,
+  die sich nur in der Schreibweise unterscheiden). Bewusste Abweichung: neue Golden-Fall-ID
+  `zone/add_admin_trailing_dot`.
+
+**Fail-closed unverändert** – Konfiguration verweist auf eine andere Schreibweise als die Anfrage ⇒ `zone_file_mismatch`
+(`zone_sync` 503 `served_state_unknown`, Verifikation `unknown`); `x.test` und `x.test.` zugleich ⇒ doppelte Zone in
+BIND (`named-checkconf` weist `conf_sync` ab, Rollback) bzw. `zone_ambiguous`; zwei Anweisungen mit derselben
+verwalteten Datei ⇒ `zone_name_ambiguous`; unzulässige Namen weiter 400 `zone_name_invalid`.
+
+**Kompatibilität** – Agent mit älterem Core: unverändert, da der Core dieselben Anfragen sendet. Älterer Agent mit diesem
+Stand: Verhalten wie bisher (`unknown`). Vorhandene Dateien und Konfigurationen bleiben unberührt.
+
+**Tests** – `as2b_pure_test.php` Gruppe E (E01–E21), `as2b_test.py` Gruppe E (T1–T7, T11 je Namensform: Großbuchstaben,
+abschließender Punkt, beides, Reverse mit Großbuchstaben; enforce und observe), N08/R06 auf abweichende Schreibweise
+umgestellt (bewusst: Großbuchstaben selbst sind jetzt verifizierbar), Mutationen MV09 (angepasst), MV20–MV24;
+`tests/ui/zone_name_e158.php` (V1–V5) und Golden-Fall `zone/add_admin_trailing_dot`.
+
 ## 6. Atomare History-Erfassung
 
 | ID | Regel |
@@ -1894,7 +1944,7 @@ Reihenfolge: H2a → H2b → H2c (parallel zu H2b möglich) → H2d → AS → H
 | E125 | Antwortvertrag nur additiv; HTTP-Status, `message`, `effect`, Klassifizierung unverändert; Core wertet erst ab AS4 aus | umgesetzt (AS2b) |
 | E126 | Tests: rein, Ersatzprogramme ohne BIND, Live gegen den installierten `named` auf ns2, Mutationsproben, AS1-/AS2a-Regression, `off`-Vergleich, Stufentest über den installierten Core | umgesetzt (AS2b) |
 | E127 | Messung M1 (Verzögerung von Zonenzahl, K und D nach dem Reload) vor der Implementierung | durchgeführt 20.11.2026 (Abschnitt 5g) |
-| E128 | Folgepaket: AS2a-`zone_sync` (und AS2b) lehnen Zonennamen mit Großbuchstaben bzw. abschließendem Punkt fail-closed ab bzw. verifizieren sie nicht (normalisierter Name ↔ verwalteter Pfad) | offen, eigenes Paket vor AS6; nicht Teil von AS2b |
+| E128 | Folgepaket: AS2a-`zone_sync` (und AS2b) lehnen Zonennamen mit Großbuchstaben bzw. abschließendem Punkt fail-closed ab bzw. verifizieren sie nicht (normalisierter Name ↔ verwalteter Pfad) | umgesetzt (Abschnitt 5l, E154–E157) |
 | E129 | (D1) Referenzmodell je Paar (normalisierter Name × Server) mit Bestandteilen F/D, Klassen Anker/möglich/Konflikt/additiv/angenommen/Admin/ungeordnet und Ablöseregeln S1–S5; verbindlich nur für aktuelle Ziele zuzüglich zonenweiter Referenz | umgesetzt (AS5, Abschnitt 5k) |
 | E130 | (D2) Auswahl K → RFC-Nachfolger → `serial_unresolvable`, ohne Sortierung, abschließende Prüfung gegen jede Referenz | umgesetzt (AS5) |
 | E131 | (D3) Serial 0 gültig, nie übersprungen | umgesetzt (AS5) |
@@ -1920,6 +1970,11 @@ Reihenfolge: H2a → H2b → H2c (parallel zu H2b möglich) → H2d → AS → H
 | E151 | (D23) `order_certain` für verspätete bzw. verworfene Messungen | umgesetzt (AS5) |
 | E152 | (D24) betriebliche Publish-Sperre über fehlende `FENCE_DOMAIN` | umgesetzt (AS5, `AGENT_FENCING.md` Abschnitt 10) |
 | E153 | (D25) Umsetzung von D17 und D18 nach dem abschließenden Nachtrag | umgesetzt (AS5) |
+| E154 | (E128) `dnsZoneConfigState()` prüft gegen den übergebenen verwalteten Pfad derselben Zone (`dnsIsManagedPathOf`) | umgesetzt (E128) |
+| E155 | (E128) Ein verwalteter Pfad je Prüfsequenz (Dateizustand und K) in `dnsPreTransferCheck`, `verifyLoaded`, `verifyLoadedOnce` | umgesetzt (E128) |
+| E156 | (E128) Namen verwaister Dateien über genau eine Zonenanweisung mit `file` = `db.<base>` und K gegen diesen Pfad; E123 bleibt | umgesetzt (E128) |
+| E157 | (E128) Verwaltete Kontrollzone unabhängig von Schreibweise und abschließendem Punkt erkannt; Konfigurationsverzeichnis nicht lesbar ⇒ verwaltet | umgesetzt (E128) |
+| E158 | Neue Zonennamen ohne abschließenden Punkt (`validateZoneInput`, nur Neuanlage); Großbuchstaben zulässig; Altbestand unverändert | umgesetzt (E128-PR, getrennt dokumentiert) |
 | B-M1-1 | Befund: Während BIND eine große Zone lädt, können Abfragen an unbeteiligte Zonen ausbleiben; AS2a-`zone_sync` kann dann nach E103 Zeile 3 mit `served_state_unknown` ablehnen (fail-closed, Teilverteilung) | dokumentiert; bei der Planung von AS4 ausdrücklich zu berücksichtigen, sonst vor AS6 gesondert beheben |
 
 **Weitere offene Implementierungsdetails:** genaue Tabellen-/Spaltennamen und Codes;
@@ -1930,6 +1985,7 @@ Generators für `render_hash`; Entfernung der ungenutzten Tabelle `deployments` 
 
 | Datum | Änderung |
 |---|---|
+| 28.11.2026 | E128 umgesetzt (Abschnitt 5l): Zonenidentität normalisiert, verwalteter Pfad aus der Schreibweise der Anfrage (E154–E157); E158 neue Zonennamen ohne abschließenden Punkt; Register E128 umgesetzt |
 | 28.11.2026 | Nachreview AS5: Serial-Gründe im `serial_check` nur mit Vergleich zu jeder vorhandenen Roh-Serial gültig (P09, Mutation C44) |
 | 28.11.2026 | Review AS5 vor der Freigabe: Ergebnis der ungeordneten Speicherung (`stale`/`failed`/`lost`) wird an Monitoring und `stopOnLoss` weitergereicht; `serial_check` nur gültig, wenn Vergleiche zu Rohwerten und Serial-Grund passen; `serial_admin-cli.php status` Exit-Code 1 bei aktiver Publish-Sperre (Restore-Verfahren angepasst); Tests U01–U09, W08b/c, P06–P08, K01/K02, Mutationen C40–C43 |
 | 28.11.2026 | Abschlusskorrekturen AS5: nicht zuverlässig gespeicherte Serial-Referenzen lassen den Monitoring-Gesamtlauf fehlschlagen (Status `error`, Exit-Code 1); Epoche bereits bei der Wasserstandsermittlung unter dem Publish-Lock (Speicherpfad idempotent abgesichert); Tests MM03–MM06, Mutationen C37 (neu ausgerichtet) und C39 |

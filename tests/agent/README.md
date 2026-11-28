@@ -140,6 +140,7 @@ php tests/agent/as2b_pure_test.php <Checkout> [Gruppen]
 | DL, DR | Entscheidungsmatrizen `conf_sync` und Cleanup (SERVFAIL, Timeout und Unbestimmtes nie positiv; `absent` nur mit Reload-Erfolg, K = nein und not_auth) |
 | F | Endergebnis nach R3/R4 (letzte vollständige Runde; unvollständige Runde ersetzt sie nicht; `still_served` bei K = ja nie aus Runde 1) |
 | N | Zonennamen aus dem Konfigurationsnachweis (eindeutig, Großbuchstaben, Punkt am Ende, fremder Pfad, unbestimmbar) |
+| E | E128: `dnsIsManagedPathOf`, K mit dem Pfad der Anfrage (Großbuchstaben, Punkt, beides; abweichende Schreibweise, fremde Zone, fremdes Verzeichnis, doppelter Eintrag), Namen verwaister Dateien (aufgelöst, abweichend, zwei Anweisungen auf dieselbe Datei, fremde Zone), verwaltete Kontrollzone in anderer Schreibweise (E01–E21) |
 | C | Kontrollzonen-Speicher: eine Abfrage je Runde für mehrere Zonen, neue Runde bzw. anderer Nachweis ⇒ neue Abfrage, ohne Speicher wie bisher; `control_queries` zählt nur tatsächlich gestartete dig-Prozesse der Kontrollabfrage (Kontrollzone fehlt, eigene ACL, verwaltet bzw. nicht prüfbar ⇒ keine Abfrage, 0; Prozess wegen der Frist nicht gestartet ⇒ 0; gestartet mit Zeitüberschreitung ⇒ 1) |
 | S | Abschnittsfrist in `proc.php` (Prozessabbruch, Verschachtelung, Wiederherstellung, nie über TW) |
 | L | Abläufe `verifyLoaded()`/`verifyRemoved()` mit Antwortfolgen (mehrere Runden, R4, K vorübergehend, kein Übertrag über Runden, Reload gescheitert) |
@@ -149,16 +150,17 @@ php tests/agent/as2b_pure_test.php <Checkout> [Gruppen]
 aus `as2a_test.py`; Testzonen `*.as2b.test`/`*.as2b-solo.test`; Sicherung unter `/root/as2b-test-<Zeit>/`):
 
 ```bash
-python3 tests/agent/as2b_test.py --src <Checkout des Prüfstands> --out <Ergebnisse> [--groups VNRBM]
+python3 tests/agent/as2b_test.py --src <Checkout des Prüfstands> --out <Ergebnisse> [--groups VNREBM]
 ```
 
 | Gruppe | Inhalt |
 |---|---|
 | V | `conf_sync` ⇒ `verified`: neue Zone, Änderung, Unterzone, Zone mit 300 000 RR (nach Ladeabschluss), nach abgelehntem `zone_sync` (gegen die verwaltete Datei), `observe`; Antwortvertrag und Klassifizierung unverändert |
-| N | ohne positiven Nachweis: Datei ungültig bzw. fehlt, andere Serial (`serial_differs` am Fensterende), SERVFAIL, K strukturell, DNS blockiert, Reload gescheitert (keine Abfrage), Großbuchstaben |
-| R | Cleanup: `absent` ohne/mit Elternzone (eine Runde, eine Kontrollabfrage), große Zone, Zone weiter konfiguriert, Reload gescheitert (`still_served`, nie `absent`), Kontrollzone fehlt (keine Kontrollabfrage gezählt), Großbuchstaben, DNS blockiert, 30 Zonen mit gemeinsamem Fenster |
+| N | ohne positiven Nachweis: Datei ungültig bzw. fehlt, andere Serial (`serial_differs` am Fensterende), SERVFAIL, K strukturell, DNS blockiert, Reload gescheitert (keine Abfrage), abweichende Schreibweise der verwalteten Datei (N08, seit E128) |
+| E | E128: je Namensform (Großbuchstaben, abschließender Punkt, beides, Reverse mit Großbuchstaben) Erst- und Folgeveröffentlichung über `zone_sync` (enforce, observe), `conf_sync` und `zone_verify` ⇒ `verified`; abweichende Schreibweise der Anfrage und `x.test`/`x.test.` weiter fail-closed (503 `served_state_unknown`, `conf_sync` abgewiesen); unzulässiger Name 400; Cleanup löst die Namen auf ⇒ `absent` |
+| R | Cleanup: `absent` ohne/mit Elternzone (eine Runde, eine Kontrollabfrage), große Zone, Zone weiter konfiguriert, Reload gescheitert (`still_served`, nie `absent`), Kontrollzone fehlt (keine Kontrollabfrage gezählt), abweichende Schreibweise ⇒ `zone_name_unresolved` (R06, seit E128; vorher Großbuchstaben), DNS blockiert, 30 Zonen mit gemeinsamem Fenster |
 | B | Zeitbudget: Restzeit beim Sperrerwerb knapp unter/über 20 s (Sperre extern gehalten), größter Verbrauch des Vorabnachweises, hängender Vorabnachweis, späte Sperre mit blockiertem DNS, Sperre während der Nachverifikation gehalten; B99 jeder Aufruf < 25 s |
-| M | Mutationsproben MV01–MV19; je Mutation das zugeordnete Live-Szenario und die zugeordneten reinen Gruppen gegen die mutierte Kopie; mindestens ein Fehlschlag erforderlich |
+| M | Mutationsproben MV01–MV24 (E128: MV20 K mit normalisiertem Pfad, MV21 Namensauflösung ohne Pfad, MV22 Pfadprüfung entfernt, MV23 Identitätsprüfung entfernt, MV24 Kontrollzone; MV09 an E156 angepasst); je Mutation das zugeordnete Live-Szenario und die zugeordneten reinen Gruppen gegen die mutierte Kopie; mindestens ein Fehlschlag erforderlich |
 | Z | Rückbau wie AS2a (Z01–Z08) |
 
 **AS1-Regression** gegen den AS2b-Prüfstand: wie AS2a, zusätzlich werden die AS2b-Einstiegspunkte (`agentVerifyLoaded`,

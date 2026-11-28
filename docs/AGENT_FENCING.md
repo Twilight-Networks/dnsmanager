@@ -243,8 +243,10 @@ unverändert. Seit AS4b speichert der Core sie als Rohwerte im Journal und als B
 
 Betriebshinweise:
 - Die Zonennamen verwaister Dateien stammen ausschließlich aus der BIND-Konfiguration vor dem Cleanup (verwaltete Datei
-  `<zone_data_dir>/db.<name>`). Zonen mit Großbuchstaben oder abschließendem Punkt im Namen sind dort nicht eindeutig
-  zuzuordnen und bleiben `unknown` (Folgepaket E128).
+  `<zone_data_dir>/db.<name>`). Seit E128 werden auch Zonen mit Großbuchstaben oder abschließendem Punkt aufgelöst
+  (genau eine Zonenanweisung mit dieser Datei); verweist die Anweisung auf eine andere Schreibweise der Datei oder
+  verweisen mehrere Anweisungen auf sie, bleibt das Ergebnis `unknown` (`zone_name_unresolved` bzw.
+  `zone_name_ambiguous`).
 - `unknown` mit `control_zone_missing` bzw. `control_zone_own_acl`: Kontrollzone nach Abschnitt 8 einrichten.
 - Ein `unknown` ist kein Fehler des Cleanups; Dateien und `zones.conf` sind wie in `zones[].conf`/`file` angegeben
   geändert. Der nächste Cleanup prüft erneut; das Monitoring prüft nur zugewiesene Zonen (`zone_verify`, Abschnitt 8b).

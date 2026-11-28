@@ -192,6 +192,10 @@ if [ "$MODE" = matrix ]; then
   echo "--- NS-Apex"; php $H/ns_apex.php "$OUT_DIR/nsapex-${SHA:0:7}-$(date +%Y%m%d-%H%M%S)" || rc=1
   # DynDNS-Kennzeichnung in der Record-Verwaltung (verwaltet, reserviert/Konflikt, manuell)
   echo "--- DynDNS-Kennzeichnung"; php $H/dyndns_marking.php || rc=1
+  # E158 (Paket E128): neue Zonennamen ohne abschließenden Punkt, Altbestand bearbeitbar (nur Stände mit E158)
+  if grep -q "ERR_ZONE_NAME_TRAILING_DOT" $T/app/web/inc/validators.php; then
+    echo "--- E158 Zonenname"; php $H/zone_name_e158.php || rc=1
+  fi
   # U6: CSP-Modi und exakte Headerwerte je Antworttyp (Seite, Login, Redirect, 403, DynDNS-API, Report-Endpunkt)
   if grep -q "CSP_MODE" $T/app/web/inc/web/csp.php; then
     echo "--- U6"; php $H/u6.php || rc=1

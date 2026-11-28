@@ -10,6 +10,8 @@
  *   DR Entscheidungsmatrix Cleanup (E92, E122, E124)
  *   F  Endergebnis nach R3/R4 (letzte vollständige Runde)
  *   N  Zonennamen aus dem Konfigurationsnachweis (E123)
+ *   E  E128: Identität und verwalteter Pfad (E154 dnsIsManagedPathOf/dnsZoneConfigState mit Pfad, E156 Namen verwaister
+ *      Dateien mit Großbuchstaben bzw. abschließendem Punkt, mehrdeutig und abweichend, E157 verwaltete Kontrollzone)
  *   Mit Ersatzprogrammen für dig, named-checkconf, named-checkzone und rndc (Linux, root; kein BIND, kein Netzwerk):
  *   C  Rundenspeicher der Kontrollzone (Wiederverwendung nur in derselben Runde und für denselben Nachweis)
  *   S  Abschnittsfrist (inc/proc.php)
@@ -220,6 +222,62 @@ if (run('N')) {
         === ['name' => null, 'reason' => 'config_undeterminable']);
     t('N08 Nachweis wegen Frist nicht gestartet ⇒ budget_exhausted', verifyOrphanNames($cfg, $proofOf([], 'undeterminable', 'checkconf_list_not_started'), ['a.test'])['a.test']['reason'] === 'budget_exhausted');
     t('N09 numerischer Basisname', array_keys(verifyOrphanNames($cfg, $p, [123])) === ['123'] || array_keys(verifyOrphanNames($cfg, $p, [123])) === [123]);
+}
+
+// ---------------------------------------------------------------- E: E128 Identität und verwalteter Pfad
+if (run('E')) {
+    $cfg = ['zone_data_dir' => "$tmp/zones", 'zone_conf_dir' => "$tmp/zones/conf"];
+    $z = "$tmp/zones";
+    // E154: verwalteter Pfad derselben Zone in beliebiger Schreibweise
+    $mp = [
+        ["$z/db.up.test", 'up.test', true], ["$z/db.Up.test", 'up.test', true], ["$z/db.up.test.", 'up.test', true],
+        ["$z/db.UP.Test.", 'up.test', true], ["$z/db.other.test", 'up.test', false], ["$tmp/other/db.Up.test", 'up.test', false],
+        ["$z/sub/db.up.test", 'up.test', false], ["$z/up.test", 'up.test', false], ["$z/db.up..test", 'up.test', false],
+        ["$z/db.", 'up.test', false], ["$z/db.up.test.bak", 'up.test', false],
+    ];
+    $bad = [];
+    foreach ($mp as [$path, $zone, $want]) {
+        if (dnsIsManagedPathOf($cfg, $path, $zone) !== $want) {
+            $bad[] = basename(dirname($path)) . '/' . basename($path);
+        }
+    }
+    t('E01 dnsIsManagedPathOf: Schreibweisen derselben Zone ja; fremde Zone, fremdes Verzeichnis, Unterverzeichnis, Präfix, Zusatz nein', $bad === [], implode(', ', $bad));
+    $p = $proofOf(['up.test' => "$z/db.Up.test", 'dot.test' => "$z/db.dot.test.", 'both.test' => "$z/db.Both.Test.", 'low.test' => "$z/db.low.test"]);
+    $k = static fn (string $zone, ?string $path = null): array => dnsZoneConfigState($cfg, $zone, $p, $path);
+    t('E02 K mit Pfad der Anfrage (Großbuchstaben) ⇒ ja', $k('up.test', "$z/db.Up.test")['state'] === 'yes');
+    t('E03 K mit Pfad der Anfrage (abschließender Punkt) ⇒ ja', $k('dot.test', "$z/db.dot.test.")['state'] === 'yes');
+    t('E04 K mit Pfad der Anfrage (beides) ⇒ ja', $k('both.test', "$z/db.Both.Test.")['state'] === 'yes');
+    t('E05 K ohne Pfad (bisheriger Aufruf) bei abweichender Schreibweise ⇒ zone_file_mismatch', $k('up.test')['reason'] === 'zone_file_mismatch');
+    t('E06 K: Anfrage in anderer Schreibweise als die Konfiguration (db.UP.test) ⇒ zone_file_mismatch', $k('up.test', "$z/db.UP.test")['reason'] === 'zone_file_mismatch');
+    t('E07 K: Pfad einer fremden Zone ⇒ zone_file_mismatch (Identitätsprüfung)', $k('low.test', "$z/db.Up.test")['reason'] === 'zone_file_mismatch');
+    t('E08 K: Pfad außerhalb von zone_data_dir ⇒ zone_file_mismatch', $k('up.test', "$tmp/other/db.Up.test")['reason'] === 'zone_file_mismatch');
+    t('E09 K: nicht konfiguriert bleibt nein (auch mit Pfad)', $k('new.test', "$z/db.New.test")['state'] === 'no');
+    t('E10 K kanonisch unverändert ja (mit und ohne Pfad)', $k('low.test')['state'] === 'yes' && $k('low.test', "$z/db.low.test")['state'] === 'yes');
+    $p2 = $p;
+    $p2['list'][] = ['up.test', 'IN', '_default', 'master'];
+    t('E11 K: doppelter Eintrag ⇒ zone_ambiguous (fail-closed, auch mit passendem Pfad)', dnsZoneConfigState($cfg, 'up.test', $p2, "$z/db.Up.test")['reason'] === 'zone_ambiguous');
+    // E156: Namen verwaister Dateien
+    $n = verifyOrphanNames($cfg, $p, ['Up.test', 'dot.test.', 'Both.Test.', 'UP.test', 'low.test']);
+    t('E12 verwaist mit Großbuchstaben ⇒ Name aus der Konfiguration', $n['Up.test'] === ['name' => 'up.test', 'reason' => null], json_encode($n['Up.test']));
+    t('E13 verwaist mit abschließendem Punkt ⇒ Name aus der Konfiguration', $n['dot.test.'] === ['name' => 'dot.test', 'reason' => null], json_encode($n['dot.test.']));
+    t('E14 verwaist mit beidem ⇒ Name aus der Konfiguration', $n['Both.Test.'] === ['name' => 'both.test', 'reason' => null]);
+    t('E15 andere Schreibweise ohne passende Anweisung (db.UP.test) ⇒ zone_name_unresolved', $n['UP.test'] === ['name' => null, 'reason' => 'zone_name_unresolved']);
+    t('E16 kanonisch unverändert', $n['low.test'] === ['name' => 'low.test', 'reason' => null]);
+    $pa = $proofOf(['x1.test' => "$z/db.X1.test", 'x2.test' => "$z/db.X1.test"]);
+    t('E17 zwei Anweisungen mit derselben verwalteten Datei ⇒ zone_name_ambiguous', verifyOrphanNames($cfg, $pa, ['X1.test'])['X1.test']
+        === ['name' => null, 'reason' => 'zone_name_ambiguous']);
+    $pf = $proofOf(['other.test' => "$z/db.Up2.test"]);
+    t('E18 Anweisung einer fremden Zone verweist auf db.<base> ⇒ zone_name_unresolved (keine Verwechslung)', verifyOrphanNames($cfg, $pf, ['Up2.test'])['Up2.test']
+        === ['name' => null, 'reason' => 'zone_name_unresolved']);
+    // E157: verwaltete Kontrollzone in anderer Schreibweise (vor jeder DNS-Abfrage erkannt)
+    $cc = $cfg + ['l3_control_zone' => 'ctl.test'];
+    t('E19 Kontrollzone mit verwalteter Datei in anderer Schreibweise ⇒ managed', dnsControlZoneState($cc, $proofOf(['ctl.test' => "$z/db.CTL.Test."]))['state'] === 'managed');
+    @file_put_contents("$z/conf/Ctl.Test..conf", "zone \"Ctl.Test.\" { };\n");
+    t('E20 Kontrollzone mit verwalteter .conf in anderer Schreibweise (Datei außerhalb) ⇒ managed',
+        dnsControlZoneState($cc, $proofOf(['ctl.test' => "$tmp/other/db.ctl"]))['state'] === 'managed');
+    @unlink("$z/conf/Ctl.Test..conf");
+    t('E21 Konfigurationsverzeichnis nicht lesbar ⇒ managed (fail-closed)', dnsControlZoneState(['zone_data_dir' => $z, 'zone_conf_dir' => "$tmp/fehlt", 'l3_control_zone' => 'ctl.test'],
+        $proofOf(['ctl.test' => "$tmp/other/db.ctl"]))['state'] === 'managed');
 }
 
 // ---------------------------------------------------------------- Ersatzprogramme (C, S, L, BU)

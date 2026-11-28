@@ -390,11 +390,28 @@ function dnsManagedZonePath(array $config, string $zoneName): string {
 }
 
 /**
+ * E128 (E154): Ist $path ein verwalteter Pfad derselben Zone in irgendeiner Schreibweise? Das heißt: unmittelbar in
+ * zone_data_dir, Dateiname db.<X> und dnsNormName(X) = $zone (Großbuchstaben bzw. abschließender Punkt in X zulässig).
+ * Reiner Zeichenkettenvergleich ohne Dateisystemzugriff.
+ */
+function dnsIsManagedPathOf(array $config, string $path, string $zone): bool {
+    $base = basename($path);
+
+    return dirname($path) === rtrim((string)$config['zone_data_dir'], '/') && str_starts_with($base, 'db.')
+        && dnsNormName(substr($base, 3)) === $zone;
+}
+
+/**
  * K für eine Zone.
+ *
+ * E128 (E154): $managedPath ist der verwaltete Pfad, den der Aufrufer in derselben Prüfsequenz verwendet (aus der
+ * Schreibweise der Anfrage bzw. des verwaisten Basisnamens). Er muss ein verwalteter Pfad derselben Zone sein
+ * (dnsIsManagedPathOf), sonst zone_file_mismatch; ohne Angabe gilt wie bisher der Pfad aus dem normalisierten Namen.
+ * Die übrigen Bedingungen (genau ein Eintrag und eine Anweisung, Typ, Optionen, Verzeichnis) bleiben unverändert.
  *
  * @return array{state: string, reason: ?string, ancestor: ?string}  state: yes | no | undeterminable
  */
-function dnsZoneConfigState(array $config, string $zone, array $proof): array {
+function dnsZoneConfigState(array $config, string $zone, array $proof, ?string $managedPath = null): array {
     if ($proof['state'] !== 'ok') {
         return ['state' => 'undeterminable', 'reason' => $proof['reason'], 'ancestor' => null];
     }
@@ -428,7 +445,10 @@ function dnsZoneConfigState(array $config, string $zone, array $proof): array {
         return $u('zone_options_unsupported');
     }
     $file = dnsResolveConfPath((string)$opts['file'][0], $proof['directory']);
-    $managed = dnsManagedZonePath($config, $zone);
+    $managed = $managedPath ?? dnsManagedZonePath($config, $zone);
+    if (!dnsIsManagedPathOf($config, $managed, $zone)) {
+        return $u('zone_file_mismatch');
+    }
     $realDir = realpath(dirname($managed));
     if ($file === null || $file !== $managed || $realDir === false || realpath(dirname($file)) !== $realDir) {
         return $u('zone_file_mismatch');
@@ -468,12 +488,32 @@ function dnsControlZoneState(array $config, array $proof): array {
     }
     $confState = pathState(rtrim((string)$config['zone_conf_dir'], '/') . '/' . safeZoneName($zone) . '.conf');
     $file = dnsResolveConfPath((string)($stmts[0][2]['file'][0] ?? ''), $proof['directory']);
-    if ($confState !== 'absent' || $file === null || $file === dnsManagedZonePath($config, $zone)) {
+    if ($confState !== 'absent' || $file === null || $file === dnsManagedZonePath($config, $zone)
+        || dnsIsManagedPathOf($config, $file, $zone) || dnsManagedConfOf($config, $zone)) {
+        // E128 (E157): verwaltet auch in anderer Schreibweise (Datei db.<X> bzw. <X>.conf mit dnsNormName(X) = Zone)
         return ['state' => 'managed', 'zone' => $zone];
     }
     $r = dnsQuery($config, $zone);
 
     return ['state' => dnsAuthoritativeSoa($r, $zone) !== null ? 'ok' : 'not_served', 'zone' => $zone, 'queried' => $r['started'] === true];
+}
+
+/**
+ * E128 (E157): Liegt im Konfigurationsverzeichnis eine verwaltete <X>.conf derselben Zone (dnsNormName(X) = $zone)?
+ * Nicht lesbares Verzeichnis ⇒ true (fail-closed: die Zone gilt dann als möglicherweise verwaltet).
+ */
+function dnsManagedConfOf(array $config, string $zone): bool {
+    $names = @scandir(rtrim((string)$config['zone_conf_dir'], '/'));
+    if ($names === false) {
+        return true;
+    }
+    foreach ($names as $n) {
+        if (str_ends_with($n, '.conf') && dnsNormName(substr($n, 0, -5)) === $zone) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 /**
@@ -624,8 +664,9 @@ function dnsPreTransferCheck(array $config, string $mode, string $zoneName, int 
     $path = dnsManagedZonePath($config, $zoneName);
     $f = dnsZoneFileState($config, $zoneName, $path);
     $proof = dnsConfigProof($config);
+    // E128 (E155): K prüft gegen denselben verwalteten Pfad wie der Dateizustand (Schreibweise der Anfrage)
     $k = $zone === null ? ['state' => 'undeterminable', 'reason' => 'zone_name_invalid', 'ancestor' => null]
-        : dnsZoneConfigState($config, $zone, $proof);
+        : dnsZoneConfigState($config, $zone, $proof, $path);
     $d = ($zone === null || $f['state'] === 'unreadable' || $k['state'] === 'undeterminable')
         ? ['state' => 'unknown', 'serial' => null, 'reason' => 'not_queried', 'rcode' => null, 'control' => null]
         : dnsServedState($config, $zone, $k, $proof);
