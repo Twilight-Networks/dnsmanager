@@ -36,7 +36,8 @@
  * vorhanden, Zustände aus den Wertemengen, Serials nur bei valid bzw. served, new_serial = Serial des Versuchs) sind
  * Referenzwerte; sie sind nie ein positiver Nachweis. Ein vorhandener, aber ungültiger Bericht ist ein Referenzverlust.
  * Review AS5 (Befund 2): Gesetzte Vergleichsergebnisse (cmp_file, cmp_served) müssen zu den Rohwerten passen, und ein
- * Serial-Ablehnungsgrund (stale_serial, serial_undefined, serial_conflict) muss aus ihnen folgen wie beim Agenten –
+ * Serial-Ablehnungsgrund (stale_serial, serial_undefined, serial_conflict) verlangt zu jeder vorhandenen Roh-Serial den
+ * Vergleich (Nachreview AS5) und muss aus den Vergleichen folgen wie beim Agenten –
  * sonst ungültig (serial_check_invalid), nie ein gültiger agent_check.
  */
 
@@ -312,6 +313,11 @@ final class AgentResponseParser
             $cmps[] = $cmp;
         }
         if (in_array($code, self::SERIAL_CODES, true)) {
+            // Nachreview AS5: Vollständigkeit – der Agent vergleicht bei einem Serial-Grund jede vorhandene Roh-Serial;
+            // fehlt ein Vergleich zu einer vorhandenen Datei- bzw. ausgelieferten Serial, ist der Bericht unvollständig
+            if (($fileSerial !== null && ($sc['cmp_file'] ?? null) === null) || ($servedSerial !== null && ($sc['cmp_served'] ?? null) === null)) {
+                return $bad("$code ohne Vergleich zu vorhandener Roh-Serial");
+            }
             // Ableitung des Agenten (serialReject): undefined vor older vor equal
             $derived = in_array(SerialNumber::UNDEFINED, $cmps, true) ? 'serial_undefined'
                 : (in_array(SerialNumber::OLDER, $cmps, true) ? 'stale_serial'

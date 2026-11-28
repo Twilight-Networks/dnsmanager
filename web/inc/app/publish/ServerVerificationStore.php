@@ -184,7 +184,7 @@ final class ServerVerificationStore
         return $assigned ? null : ['zoneId' => $ids[0], 'zoneName' => $zoneName];
     }
 
-    /** @return array{stored: int, stale: int, failed: int, errors: string[]} */
+    /** @return array{stored: int, stale: int, failed: int, lost: int, errors: string[]} */
     public function report(): array
     {
         return $this->counts + ['errors' => $this->errors];

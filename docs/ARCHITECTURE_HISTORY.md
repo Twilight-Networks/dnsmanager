@@ -1383,7 +1383,8 @@ und `lost`, das Monitoring meldet `serial_reference_lost`. Der Verification Stor
   Bericht ⇒ Verlustmarke `serial_check_invalid`. Gültig ist ein Bericht nur, wenn er in sich stimmig ist (Review AS5,
   Befund 2; keine eigene Annahmeregel im Core): gesetzte Vergleiche `cmp_file`/`cmp_served` haben eine der vier
   RFC-Ausprägungen und entsprechen dem Vergleich von `new_serial` mit der gelieferten Datei- bzw. ausgelieferten
-  Serial; ein Serial-Grund folgt aus ihnen wie beim Agenten (`serialReject`): `serial_undefined` ⇔ ein Vergleich
+  Serial; bei einem Serial-Grund liegt zu jeder vorhandenen Datei- bzw. ausgelieferten Serial der Vergleich vor
+  (Nachreview AS5; fehlend oder `null` ⇒ ungültig), und der Grund folgt aus ihnen wie beim Agenten (`serialReject`): `serial_undefined` ⇔ ein Vergleich
   `undefined`, sonst `stale_serial` ⇔ ein Vergleich `older`, sonst `serial_conflict` ⇔ ein Vergleich `equal` – für
   `reject` und `would_reject` gleichermaßen. `order_certain` ist 1 nur, wenn der Lauf nach der Antwort noch beide
   Sperren hält (sonst verspätete Antwort, D23).
@@ -1929,6 +1930,7 @@ Generators für `render_hash`; Entfernung der ungenutzten Tabelle `deployments` 
 
 | Datum | Änderung |
 |---|---|
+| 28.11.2026 | Nachreview AS5: Serial-Gründe im `serial_check` nur mit Vergleich zu jeder vorhandenen Roh-Serial gültig (P09, Mutation C44) |
 | 28.11.2026 | Review AS5 vor der Freigabe: Ergebnis der ungeordneten Speicherung (`stale`/`failed`/`lost`) wird an Monitoring und `stopOnLoss` weitergereicht; `serial_check` nur gültig, wenn Vergleiche zu Rohwerten und Serial-Grund passen; `serial_admin-cli.php status` Exit-Code 1 bei aktiver Publish-Sperre (Restore-Verfahren angepasst); Tests U01–U09, W08b/c, P06–P08, K01/K02, Mutationen C40–C43 |
 | 28.11.2026 | Abschlusskorrekturen AS5: nicht zuverlässig gespeicherte Serial-Referenzen lassen den Monitoring-Gesamtlauf fehlschlagen (Status `error`, Exit-Code 1); Epoche bereits bei der Wasserstandsermittlung unter dem Publish-Lock (Speicherpfad idempotent abgesichert); Tests MM03–MM06, Mutationen C37 (neu ausgerichtet) und C39 |
 | 28.11.2026 | Review AS5: Ablösung nur durch späteren gemessenen Anker mit RFC-`newer`-Wert (S1–S4, D18 präzisiert), ehemalige Zielserver bindend (D5, Sperren nur für aktuelle Ziele), Monitoring-Persistenz (Epoche vor beiden Zweigen, Verlustmarke `monitoring_not_stored`, Meldung `monitoring.serial_reference_lost`), E83-Reihenfolge im Write-ahead; Publish-Sperre: Web-OPcache und Nachweis aus dem Webkontext (`AGENT_FENCING.md` Abschnitt 10); Write-ahead für alle Agent-Modi einschließlich `off` bestätigt |

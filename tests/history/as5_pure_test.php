@@ -396,6 +396,30 @@ foreach ($invalidCases as $name => $sc) {
 }
 t('P07 widersprüchliche bzw. unbelegte Serial-Gründe ⇒ ungültig (' . count($invalidCases) . ' Fälle)', $bad === [], implode(', ', $bad));
 $r = AgentResponseParser::serialCheck($resp(['code' => 'stale_serial'] + $noSerial + $good), 100);
+// Nachreview AS5: zu jeder vorhandenen Roh-Serial muss bei einem Serial-Grund der Vergleich vorliegen (Agent: cmp_file
+// = undefined, cmp_served = older ⇒ serial_undefined; ein Bericht ohne cmp_file darf nicht als stale_serial gelten)
+$p09 = ['decision' => 'reject', 'code' => 'stale_serial', 'new_serial' => 100, 'file_state' => 'valid', 'file_serial' => 2147483748,
+    'served_state' => 'served', 'served_serial' => 101, 'config_state' => 'yes', 'cmp_file' => 'undefined', 'cmp_served' => 'older'] + $good;
+$p09Invalid = [
+    'Datei-Serial ohne cmp_file (cmp_served older)' => array_diff_key($p09, ['cmp_file' => 1]),
+    'Datei-Serial mit cmp_file = null' => ['cmp_file' => null] + $p09,
+    'ausgelieferte Serial ohne cmp_served (cmp_file older)' => array_diff_key(['file_serial' => 101, 'cmp_file' => 'older'] + $p09, ['cmp_served' => 1]),
+    'ausgelieferte Serial mit cmp_served = null' => ['file_serial' => 101, 'cmp_file' => 'older', 'cmp_served' => null] + $p09,
+    'would_reject: Datei-Serial ohne cmp_file' => array_diff_key(['mode' => 'observe', 'decision' => 'would_reject'] + $p09, ['cmp_file' => 1]),
+    'serial_conflict: ausgelieferte Serial mit cmp_served = null' => ['code' => 'serial_conflict', 'file_serial' => 100, 'cmp_file' => 'equal', 'cmp_served' => null] + $p09,
+];
+$bad = [];
+foreach ($p09Invalid as $name => $sc) {
+    $r9 = AgentResponseParser::serialCheck($resp($sc), 100);
+    if ($r9['state'] !== 'invalid' || $r9['report'] !== null || !str_contains((string)$r9['why'], 'ohne Vergleich zu vorhandener Roh-Serial')) {
+        $bad[] = "$name ({$r9['state']}, {$r9['why']})";
+    }
+}
+$vOk = AgentResponseParser::serialCheck($resp(['code' => 'serial_undefined'] + $p09), 100);
+$vStale = AgentResponseParser::serialCheck($resp($p09), 100);
+t('P09 vorhandene Roh-Serial ohne Vergleich ⇒ ungültig (' . count($p09Invalid) . ' Fälle, Ursache „ohne Vergleich zu vorhandener Roh-Serial“); vollständige Vergleiche: serial_undefined gültig, stale_serial (Priorität verletzt) ungültig',
+    $bad === [] && $vOk['state'] === 'valid' && $vOk['report']['code'] === 'serial_undefined' && $vStale['state'] === 'invalid'
+    && $vStale['why'] === 'stale_serial ohne passenden Vergleich', implode('; ', $bad) . ' | ' . json_encode([$vOk['state'], $vStale['why']]));
 t('P08 ungültiger Bericht liefert keinen report (kein agent_check)', $r['state'] === 'invalid' && $r['report'] === null && $r['why'] === 'stale_serial ohne passenden Vergleich',
     json_encode($r));
 
