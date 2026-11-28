@@ -333,7 +333,8 @@ werden weiter festgeschrieben und bleiben ausstehend (`publish_pending`). Die Ad
    der Oberfläche und der DynDNS-API anhalten (`systemctl stop apache2`; auf ns1 betrifft das auch den lokalen Agenten)
    und den Monitoring-Cron aussetzen. Danach Restore einspielen.
 2. Webserver wieder starten (Sperre bleibt aktiv), Fencing-Abgleich nach Abschnitt 7 (`raise-runs`).
-3. Serial-Abgleich: für Agenten in `observe`/`enforce` eine gespeicherte Monitoring-Runde abwarten; für Agenten in `off`
+3. Serial-Abgleich: für Agenten in `observe`/`enforce` eine gespeicherte Monitoring-Runde abwarten (erfolgreicher Lauf,
+   Exit-Code 0; ein Lauf mit Status `error` – Serial-Referenzen nicht zuverlässig gespeichert – zählt nicht); für Agenten in `off`
    je Zone und Zielserver Datei- und ausgelieferte Serial erheben (`dig +norec @127.0.0.1 <zone> SOA`,
    `named-checkzone <zone> <datei>` auf dem Server) und mit
    `serial_admin-cli.php record --zone-id=… --zone=… --server-id=… --server=… --file=<n>|--served=<n> --evidence=…`

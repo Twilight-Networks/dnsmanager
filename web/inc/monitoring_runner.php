@@ -6,7 +6,8 @@
  *
  * Baut den MonitoringService mit den Infrastruktur-Adaptern (AgentMonitoringBackend, PhpMailerNotifier) auf,
  * führt ihn aus und schreibt die bisherigen Logzeilen. Rückgabe wie bisher der Exit-Code des CLI-Skripts:
- * 0 = erfolgreich, 1 = Fehler (E-Mail-Versand fehlerhaft, Laufsperre nicht verfügbar, unerwarteter Fehler –
+ * 0 = erfolgreich, 1 = Fehler (Serial-Referenzen nicht zuverlässig gespeichert – Status 'error', AS5; E-Mail-Versand
+ * fehlerhaft, Laufsperre nicht verfügbar, unerwarteter Fehler –
  * Status 'exception', protokolliert; keine Exception nach außen).
  * Ein bereits laufender Lauf (Laufsperre belegt) ergibt 'locked' (Cron: übersprungen).
  *
@@ -19,9 +20,11 @@ require_once __DIR__ . '/deploy/PhpMailerNotifier.php';
 
 /**
  * @param int $lockWaitSeconds Wartezeit auf einen laufenden Monitoring-Lauf (Cron 0, manuelle Aktualisierung > 0)
+ * @param MonitoringService|null $service nur für Tests (AS5, MM03/MM05/MM06): vorgefertigter Dienst mit Ersatz-Adaptern;
+ *        null = Aufbau wie bisher mit den Infrastruktur-Adaptern
  * @return array{exitCode: int, status: string}
  */
-function runMonitoringWithLog(PDO $pdo, int $lockWaitSeconds): array
+function runMonitoringWithLog(PDO $pdo, int $lockWaitSeconds, ?MonitoringService $service = null): array
 {
     $logger = static function (string $level, string $message): void {
         appLog($level, $message);
@@ -33,7 +36,7 @@ function runMonitoringWithLog(PDO $pdo, int $lockWaitSeconds): array
     // werden wie bisher ein fehlgeschlagener CLI-Prozess behandelt: protokolliert, Exit-Code 1 (Web: Fehler-Toast).
     // Die Laufsperre gibt MonitoringService::run() im finally frei, spätestens das Verbindungsende.
     try {
-        $service = new MonitoringService(
+        $service ??= new MonitoringService(
             $pdo,
             new AgentMonitoringBackend(),
             new PhpMailerNotifier($logger),
@@ -84,6 +87,10 @@ function runMonitoringWithLog(PDO $pdo, int $lockWaitSeconds): array
             return ['exitCode' => 0, 'status' => $status];
         case 'mail_error':
             appLog('error', 'Monitoring-Run beendet – aber E-Mail-Versand fehlerhaft');
+            return ['exitCode' => 1, 'status' => $status];
+        case 'error':
+            // AS5: Serial-Referenzen nicht zuverlässig gespeichert (Einzelheiten in der Zeile zu serial_reference_lost)
+            appLog('error', 'Monitoring-Run fehlgeschlagen – Serial-Referenzen nicht zuverlässig gespeichert');
             return ['exitCode' => 1, 'status' => $status];
         case 'locked':
             appLog('info', 'Monitoring-Run übersprungen: ein anderer Monitoring-Lauf ist aktiv');

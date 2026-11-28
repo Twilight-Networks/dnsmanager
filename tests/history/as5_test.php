@@ -606,7 +606,7 @@ if ($group('N')) {
         && $d['ok'] && $clean($pdo), json_encode([$r['status'], count($a->syncs()), $tg['zone_error_code'] ?? null, $nr, $d['reason'] ?? null]));
 }
 
-// ---------------------------------------------------------------- M: Monitoring-Persistenz (Review Punkt 3)
+// ---------------------------------------------------------------- M: Monitoring-Persistenz (Review Punkt 3, Abschlusskorrekturen 1–3)
 if ($group('M')) {
     $mkMon = static function (PDO $p) {
         return new MonitoringService($p, new class implements MonitoringBackend {
@@ -640,32 +640,156 @@ if ($group('M')) {
     t('MM02 gescheiterte ungeordnete Speicherung ⇒ Verlustmarke monitoring_not_stored, Zone gesperrt (nicht still verworfen)',
         $res['discarded'] === true && $res['uncertain'] === 0 && $res['lossMarked'] === 1 && $res['lost'] === 0
         && count($refs($pdo, "source = 'loss' AND reason = 'monitoring_not_stored'")) === 1 && !$d['ok'] && $d['reason'] === 'serial_reference_lost', json_encode([$res, $d]));
-    // MM03: auch die Verlustmarke scheitert ⇒ Meldung monitoring.serial_reference_lost im Monitoring-Lauf
-    $pdo = H2b::reset(true);
-    $ag = new As5FakeAgent();
-    $ag->modes = [IP1 => 'observe'];
-    $ag->status[IP1] = ['status' => 'ok', 'capabilities' => ['fencing' => 1, 'zone_verify' => 1], 'fencing' => ['mode' => 'observe']];
-    $ag->file[IP1 . '|beta.h2b.test'] = ['serial' => 2026111801, 'sha' => str_repeat('a', 64)];
-    $ag->served[IP1 . '|beta.h2b.test'] = 2026111801;
-    $once = false;
-    $ins = H2b::pdo();
-    $ag->hook = static function (string $ep) use (&$once, $ins): void {
-        if ($ep === '/zones/zone_verify.php' && !$once) {
-            $once = true;   // gleichzeitiger Lauf eines anderen Codestands: Wasserstand ändert sich während der Abfragen
+    // MM03–MM06: vollständiger Monitoring-Lauf mit Ersatz-Agent; MM03 auch die Verlustmarke scheitert
+    // (Abschlusskorrektur 1: Gesamtlauf error, Bereinigung und Benachrichtigung laufen weiter, Adapter Exit-Code 1)
+    if (!function_exists('appLog')) {
+        function appLog(string $level, string $message, bool $forceSyslog = false): void
+        {
+            $GLOBALS['as5AppLog'][] = "$level: $message";
+        }
+    }
+    require_once "$app/web/inc/monitoring_runner.php";
+    $mkAg = static function (?callable $onVerify = null): As5FakeAgent {
+        $ag = new As5FakeAgent();
+        $ag->modes = [IP1 => 'observe'];
+        $ag->status[IP1] = ['status' => 'ok', 'capabilities' => ['fencing' => 1, 'zone_verify' => 1], 'fencing' => ['mode' => 'observe']];
+        $ag->file[IP1 . '|beta.h2b.test'] = ['serial' => 2026111801, 'sha' => str_repeat('a', 64)];
+        $ag->served[IP1 . '|beta.h2b.test'] = 2026111801;
+        $once = false;
+        $ag->hook = static function (string $ep) use (&$once, $onVerify): void {
+            if ($ep === '/zones/zone_verify.php' && !$once && $onVerify !== null) {
+                $once = true;
+                $onVerify();
+            }
+        };
+        return $ag;
+    };
+    $notifier = static function (bool $fail, array &$sent): MonitoringNotifier {
+        return new class ($fail, $sent) implements MonitoringNotifier {
+            private array $sent;
+            private bool $fail;
+            public function __construct(bool $fail, array &$sent)
+            {
+                $this->fail = $fail;
+                $this->sent = &$sent;
+            }
+            public function send(string $subject, string $body): array
+            {
+                $this->sent[] = $subject;
+                return $this->fail ? ['status' => 'error', 'errors' => ['SMTP (Test)']] : ['status' => 'ok', 'errors' => []];
+            }
+        };
+    };
+    // Szenario: verwaiste Zonendiagnose (Bereinigung) und ein ausstehender Statuswechsel (Benachrichtigung); optional
+    // Wasserstandsänderung während der Abfragen und Fehlerinjektion für monitoring/loss
+    $scenario = static function (bool $failRefs, bool $mailFail, array &$sent) use ($mkAg, $notifier, $trigger): array {
+        $pdo = H2b::reset(true);
+        $pdo->exec("INSERT INTO diagnostics (target_type, target_id, check_type, status, message, checked_at, server_id) VALUES ('zone', 999, 'zone_status', 'ok', 'verwaist', NOW(), 1)");
+        $pdo->exec("INSERT INTO diagnostics (target_type, target_id, check_type, status, message, checked_at, server_id) VALUES ('server', 77, 'server_status', 'error', 'Test', NOW(), NULL)");
+        $pdo->exec("INSERT INTO diagnostic_log (diagnostic_id, old_status, new_status, changed_at, message, server_id, notified) VALUES (LAST_INSERT_ID(), 'ok', 'error', NOW(), 'Test', NULL, 0)");
+        $alertId = (int)$pdo->lastInsertId();
+        $ins = H2b::pdo();
+        $ag = $mkAg($failRefs ? static function () use ($ins): void {
+            // gleichzeitiger Lauf eines anderen Codestands: Wasserstand ändert sich während der Abfragen
             $ins->exec("INSERT INTO publish_runs (kind, full_rebuild, connection_id, history_watermark, actor_type, channel, correlation_id, status, result, finished_at)"
                 . " VALUES ('all', 0, 1, 0, 'system', 'cli', '11111111-1111-4111-8111-111111111111', 'finished', 'success', NOW(6))");
+        } : null);
+        if ($failRefs) {
+            $trigger($pdo, "NEW.source IN ('monitoring', 'loss')");
         }
+        $msvc = new MonitoringService($pdo, new AgentMonitoringBackend($ag, false), $notifier($mailFail, $sent), true);
+        return [$pdo, $msvc, $alertId];
     };
-    $trigger($pdo, "NEW.source IN ('monitoring', 'loss')");
-    $run = (new MonitoringService($pdo, new AgentMonitoringBackend($ag, false), new class implements MonitoringNotifier {
-        public function send(string $subject, string $body): array { return ['status' => 'ok']; }
-    }, false))->run();
+    $codesOf = static fn (ServiceResult $r): array => array_map(static fn (ServiceMessage $m): string => $m->code, $r->messages);
+    $resultOf = static fn (ServiceResult $r): array => $r->messages[array_key_last($r->messages)]->context;
+    $sent = [];
+    [$pdo, $msvc, $alertId] = $scenario(true, false, $sent);
+    $run = $msvc->run();
     $noTrigger($pdo);
-    $codes = array_map(static fn (ServiceMessage $m): string => $m->code, $run->messages);
-    $l3 = $run->messages[array_key_last($run->messages)]->context['report']['l3'] ?? ($run->messages[array_key_last($run->messages)]->context['l3'] ?? null);
-    t('MM03 gescheiterte Verlustmarke ⇒ Meldung monitoring.serial_reference_lost (Logzeile im Adapter), Wasserstand verworfen',
-        in_array('monitoring.serial_reference_lost', $codes, true) && count($refs($pdo, "source IN ('monitoring', 'loss')")) === 0, json_encode([$codes, $l3]));
-    $pdo->exec("DELETE FROM publish_runs WHERE correlation_id = '11111111-1111-4111-8111-111111111111'");
+    $codes = $codesOf($run);
+    $res = $resultOf($run);
+    $last = $run->messages[array_key_last($run->messages)];
+    t('MM03 Speicherung und Verlustmarke scheitern ⇒ serial_reference_lost, ServiceResult ok = false, Abschlussstatus error; Bereinigung und Benachrichtigung ausgeführt',
+        in_array('monitoring.serial_reference_lost', $codes, true) && $run->ok === false && $last->code === 'monitoring.result' && $last->kind === 'error'
+        && $res['status'] === 'error' && ($res['l3']['queried'] ?? 0) === 4 && ($res['l3']['stored']['lost'] ?? 0) === 4 && count($refs($pdo, "source IN ('monitoring', 'loss')")) === 0
+        && $res['removedOrphans'] === 1 && count($sent) >= 1 && (int)$one($pdo, 'SELECT notified FROM diagnostic_log WHERE id = ?', [$alertId]) === 1,
+        json_encode([$codes, $res['status'], $res['removedOrphans'], $sent, $res['l3'] ?? null]));
+    $sent = [];
+    [$pdo, $msvc] = $scenario(true, true, $sent);
+    $run = $msvc->run();
+    $noTrigger($pdo);
+    $codes = $codesOf($run);
+    t('MM03b zusätzlich E-Mail-Fehler ⇒ beide Fehlermeldungen erhalten, Gesamtlauf error (nicht mail_error)',
+        in_array('monitoring.serial_reference_lost', $codes, true) && in_array('monitoring.mail_failed', $codes, true) && $run->ok === false
+        && $resultOf($run)['status'] === 'error' && count($sent) >= 1, json_encode([$codes, $resultOf($run)['status']]));
+    $sent = [];
+    [$pdo, $msvc] = $scenario(true, false, $sent);
+    $GLOBALS['as5AppLog'] = [];
+    $ad = runMonitoringWithLog($pdo, 0, $msvc);
+    $noTrigger($pdo);
+    $log = $GLOBALS['as5AppLog'];
+    $sh = (string)file_get_contents("$app/web/pages/system_health.php");
+    t('MM03c Adapter: Exit-Code 1, Status error, Fehlerzeilen protokolliert, kein Erfolgseintrag; Systemstatus-Seite wertet Exit-Code ≠ 0 als toastError',
+        $ad === ['exitCode' => 1, 'status' => 'error']
+        && preg_grep('/^error: Monitoring: Serial-Referenzen nicht gespeichert \(Verlustmarken 0, ohne Marke 4\)/', $log) !== []
+        && in_array('error: Monitoring-Run fehlgeschlagen – Serial-Referenzen nicht zuverlässig gespeichert', $log, true)
+        && preg_grep('/erfolgreich beendet/', $log) === []
+        && preg_match('/\$exitCode = runMonitoringWithLog\(\$pdo, 60\)\[\'exitCode\'\];\s+(\/\/[^\n]*\s+)*if \(\$exitCode !== 0\) \{\s*toastError\(/', $sh) === 1,
+        json_encode([$ad, $log]));
+    // MM05/MM06: Regression – normaler Lauf und bestehender E-Mail-Fehlerpfad (Dienst und Adapter je eigener Lauf)
+    $sent = [];
+    [$pdo, $msvc] = $scenario(false, false, $sent);
+    $run = $msvc->run();
+    $sent2 = [];
+    [$pdo2, $msvc2] = $scenario(false, false, $sent2);
+    $GLOBALS['as5AppLog'] = [];
+    $ad = runMonitoringWithLog($pdo2, 0, $msvc2);
+    t('MM05 normaler Lauf: ok, Status ok, L3 gespeichert, keine Fehlermeldung; Adapter Exit-Code 0 mit Erfolgseintrag',
+        $run->ok === true && $resultOf($run)['status'] === 'ok' && ($resultOf($run)['l3']['status'] ?? '') === 'ok'
+        && !in_array('monitoring.serial_reference_lost', $codesOf($run), true) && $ad === ['exitCode' => 0, 'status' => 'ok']
+        && in_array('info: Monitoring-Run erfolgreich beendet', $GLOBALS['as5AppLog'], true), json_encode([$codesOf($run), $resultOf($run)['l3'] ?? null, $ad]));
+    $sent = [];
+    [$pdo, $msvc] = $scenario(false, true, $sent);
+    $run = $msvc->run();
+    $sent2 = [];
+    [$pdo2, $msvc2] = $scenario(false, true, $sent2);
+    $GLOBALS['as5AppLog'] = [];
+    $ad = runMonitoringWithLog($pdo2, 0, $msvc2);
+    t('MM06 E-Mail-Fehler allein: unverändert mail_error, ok = false, keine Serial-Meldung; Adapter Exit-Code 1 mit Mailfehlerzeilen',
+        $run->ok === false && $resultOf($run)['status'] === 'mail_error' && $codesOf($run) === ['monitoring.mail_failed', 'monitoring.result']
+        && $ad === ['exitCode' => 1, 'status' => 'mail_error']
+        && in_array('error: Monitoring-Run beendet – aber E-Mail-Versand fehlerhaft', $GLOBALS['as5AppLog'], true)
+        && preg_grep('/^error: Fehler beim Mailversand: /', $GLOBALS['as5AppLog']) !== [], json_encode([$codesOf($run), $ad, $GLOBALS['as5AppLog']]));
+    // MM04 (Abschlusskorrektur 2/3): Epoche unter dem ersten Publish-Lock; während der Agentenabfrage übernimmt eine zweite
+    // Verbindung den Publish-Lock und hält ihn bis nach der Speicherung ⇒ ungeordnete Speicherung (keepUncertain)
+    $pdo = H2b::reset(true);
+    $w0 = $W($pdo);
+    $holder = H2b::pdo();
+    $seen = null;
+    $run = null;
+    $stillHeld = 0;
+    $epochBefore = count($refs($pdo, "source = 'epoch'"));
+    try {
+        $ag = $mkAg(static function () use ($holder, &$seen): void {
+            $ep = H2b::all($holder, "SELECT run_key FROM zone_serial_references WHERE source = 'epoch'");
+            $got = (int)$holder->query("SELECT GET_LOCK('dnsmanager_publish_all', 0)")->fetchColumn();
+            $seen = ['epoch' => $ep, 'got' => $got, 'holder' => (int)$holder->query("SELECT IS_USED_LOCK('dnsmanager_publish_all') = CONNECTION_ID()")->fetchColumn()];
+        });
+        $sent = [];
+        $run = (new MonitoringService($pdo, new AgentMonitoringBackend($ag, false), $notifier(false, $sent), false))->run();
+        $stillHeld = (int)$holder->query("SELECT IS_USED_LOCK('dnsmanager_publish_all') = CONNECTION_ID()")->fetchColumn();
+    } finally {
+        $holder->query("SELECT RELEASE_LOCK('dnsmanager_publish_all')")->fetchColumn();
+    }
+    $l3 = $run !== null ? ($resultOf($run)['l3'] ?? []) : [];
+    $mon = $refs($pdo, "source = 'monitoring'");
+    $s = $set($pdo, 2);
+    t('MM04 zwei Verbindungen: Epoche (W) vor der Agentenabfrage, zweite Verbindung hält den Publish-Lock während der Speicherung, Messung ungeordnet gespeichert und bindend, keine Lücke',
+        $epochBefore === 0 && is_array($seen) && count($seen['epoch']) === 1 && (int)$seen['epoch'][0]['run_key'] === $w0 && $seen['got'] === 1 && $seen['holder'] === 1
+        && $stillHeld === 1 && ($l3['status'] ?? '') === 'discarded' && ($l3['queried'] ?? 0) === 4 && ($l3['stored']['uncertain'] ?? 0) === 4 && ($l3['stored']['lossMarked'] ?? 1) === 0
+        && ($l3['stored']['lost'] ?? 1) === 0 && count($mon) === 4 && array_sum(array_map(static fn (array $r): int => (int)$r['order_certain'], $mon)) === 0 && in_array(2026111801, $pairVals($s, 1, 'D'), true)
+        && $s['blocks'] === [] && $run !== null && $run->ok === true && count($refs($pdo, "source = 'epoch'")) === 1 && $clean($pdo),
+        json_encode([$seen, $stillHeld, $l3, $mon, $s['blocks'], $run !== null ? $codesOf($run) : null]));
 }
 
 // ---------------------------------------------------------------- A: Administrative Erfassung

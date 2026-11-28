@@ -68,9 +68,14 @@ final class MonitoringService
      * Monitoring-Lauf.
      *
      * Meldungen (in Ablaufreihenfolge): server_check_failed (serverId, detail), zone_check_failed (zoneName,
-     * serverId, detail), mail_failed (errors), zuletzt genau eine monitoring.result mit status
-     * ok | mail_error | locked | lock_failed sowie servers, zoneChecks, removedOrphans, mailOutput.
+     * serverId, detail), serial_reference_lost (lossMarked, lost, detail), mail_failed (errors), zuletzt genau eine
+     * monitoring.result mit status ok | error | mail_error | locked | lock_failed sowie servers, zoneChecks,
+     * removedOrphans, mailOutput, l3.
      * ok = true nur bei status ok (wie bisher Exit-Code 0).
+     * AS5 (Abschlusskorrektur 1): Sind Serial-Referenzen nicht zuverlässig gespeichert (serial_reference_lost), endet der
+     * Lauf mit status error – auch bei zusätzlichem E-Mail-Fehler (beide Meldungen bleiben erhalten). Bereinigung und
+     * Benachrichtigungen laufen trotzdem vollständig. Fehler einzelner Server- und Zonendiagnosen ändern den Status wie
+     * bisher nicht.
      */
     public function run(int $lockWaitSeconds = 0): ServiceResult
     {
@@ -135,11 +140,13 @@ final class MonitoringService
                 }
             }
 
-            // AS4b: L3-Beobachtung (zone_verify) nach dem Ordnungsvertrag; Fehler ändern das Monitoring-Ergebnis nicht
+            // AS4b: L3-Beobachtung (zone_verify) nach dem Ordnungsvertrag; Fehler ändern das Monitoring-Ergebnis nicht –
+            // ausgenommen nicht zuverlässig gespeicherte Serial-Referenzen (AS5: status error, siehe unten)
             $report['l3'] = $this->observeL3($rows);
             // AS5 (Review Punkt 3): nicht gespeicherte Serial-Referenzen nie still – eigene Meldung (Logzeile im Adapter)
             $l3s = $report['l3']['stored'] ?? null;
-            if (($report['l3']['status'] ?? '') === 'error' || (is_array($l3s) && (($l3s['lossMarked'] ?? 0) > 0 || ($l3s['lost'] ?? 0) > 0))) {
+            $serialLost = ($report['l3']['status'] ?? '') === 'error' || (is_array($l3s) && (($l3s['lossMarked'] ?? 0) > 0 || ($l3s['lost'] ?? 0) > 0));
+            if ($serialLost) {
                 $m[] = new ServiceMessage('error', 'monitoring.serial_reference_lost', [
                     'lossMarked' => (int)($l3s['lossMarked'] ?? 0), 'lost' => (int)($l3s['lost'] ?? 0),
                     'detail' => (string)($report['l3']['detail'] ?? ''),
@@ -154,10 +161,10 @@ final class MonitoringService
             $report['mailOutput'] = $mail['output'];
             if ($mail['status'] !== 'ok') {
                 $m[] = new ServiceMessage('error', 'monitoring.mail_failed', ['errors' => $mail['errors']]);
-                return self::finish($m, $report, 'mail_error');
+                return self::finish($m, $report, $serialLost ? 'error' : 'mail_error');
             }
 
-            return self::finish($m, $report, 'ok');
+            return self::finish($m, $report, $serialLost ? 'error' : 'ok');
         } finally {
             try {
                 $this->pdo->prepare('SELECT RELEASE_LOCK(?)')->execute([self::LOCK_NAME]);
@@ -264,14 +271,23 @@ final class MonitoringService
         }
     }
 
-    /** Wasserstand W unter dem Publish-Lock (0 s); null = Lock belegt (Lauf aktiv) */
+    /**
+     * Wasserstand W unter dem Publish-Lock (0 s); null = Lock belegt (Lauf aktiv).
+     *
+     * AS5 (Abschlusskorrektur 2): Die Epoche entsteht bereits hier unter demselben Lock (ensureEpoch(W)), also vor jeder
+     * Agentenabfrage. Ein Fehler wird nicht verschluckt (Ausnahme ⇒ keine Abfrage, L3-Status error); der Lock wird in
+     * jedem Fall freigegeben. storeUnderPublishLock() ruft ensureEpoch() idempotent erneut auf.
+     */
     private function watermarkUnderPublishLock(): ?int
     {
         if ((int)$this->pdo->query("SELECT GET_LOCK('" . PublishLedger::MAIN_LOCK . "', 0)")->fetchColumn() !== 1) {
             return null;
         }
         try {
-            return (int)$this->pdo->query('SELECT COALESCE(MAX(id), 0) FROM publish_runs')->fetchColumn();
+            $watermark = (int)$this->pdo->query('SELECT COALESCE(MAX(id), 0) FROM publish_runs')->fetchColumn();
+            (new SerialReferenceStore($this->pdo))->ensureEpoch($watermark);
+
+            return $watermark;
         } finally {
             $this->pdo->query("SELECT RELEASE_LOCK('" . PublishLedger::MAIN_LOCK . "')")->fetchColumn();
         }
@@ -293,7 +309,7 @@ final class MonitoringService
         $locked = (int)$this->pdo->query("SELECT GET_LOCK('" . PublishLedger::MAIN_LOCK . "', 0)")->fetchColumn() === 1;
         try {
             if ($locked) {
-                $refs->ensureEpoch($watermark);   // AS5: Epoche vor beiden Zweigen
+                $refs->ensureEpoch($watermark);   // AS5: idempotente Absicherung (Epoche entsteht bereits mit W)
             }
             if (!$locked || (int)$this->pdo->query('SELECT COALESCE(MAX(id), 0) FROM publish_runs')->fetchColumn() !== $watermark) {
                 return ['discarded' => true] + $this->keepUncertain($refs, $watermark, $items);

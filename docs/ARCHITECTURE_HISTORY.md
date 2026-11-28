@@ -1387,14 +1387,24 @@ Ordnungswechsel) verhindert sie. Der Verification Store wird für die Referenzer
   Bestandteile nach dem sperrenden Ereignis – nie durch eine automatische Messung; der verlorene historische Wert gilt
   dadurch nicht als wiederhergestellt.
 
-**Monitoring-Persistenz (Review AS5, Punkt 3):** `MonitoringService::storeUnderPublishLock()` bezieht den Publish-Lock
-und schreibt – sofern bezogen – **vor** beiden Zweigen die Epoche (`ensureEpoch`). Gilt der Wasserstand W noch
+**Monitoring-Persistenz (Review AS5, Punkt 3; Abschlusskorrekturen 1 und 2):** Die Epoche entsteht bereits bei der
+Wasserstandsermittlung: `watermarkUnderPublishLock()` bezieht den Publish-Lock, ermittelt W, ruft `ensureEpoch(W)` und
+gibt den Lock (auch bei Ausnahmen) frei; erst danach werden die Agenten abgefragt. Scheitert die Epoche, unterbleibt die
+Abfrage (L3-Status `error`). `MonitoringService::storeUnderPublishLock()` bezieht den Publish-Lock erneut und ruft
+`ensureEpoch` – sofern bezogen – vor beiden Zweigen idempotent als zusätzliche Absicherung. Gilt der Wasserstand W noch
 (`MAX(publish_runs.id) = W`), werden die Messungen geordnet gespeichert (`recordMonitoring`, je Zeile mit Verlustmarke bei
 Fehlschlag). Sonst (Lock nicht bezogen oder neuer Lauf seit W, etwa ein paralleler AS4b-Lauf) werden sie ungeordnet
 gespeichert (`recordUncertain`, nie verworfen). Scheitert diese Speicherung, wird je Zeile eine Verlustmarke
 `monitoring_not_stored` geschrieben (Sperre des Paars bis zur Admin-Erfassung). Scheitert auch die Marke, meldet der Lauf
 `monitoring.serial_reference_lost` (Fehler-Log mit Anzahl gespeicherter und fehlender Marken); der Wert ist dann
-verloren, der Verlust aber gemeldet. Ein zusätzliches Write-ahead im Monitoring entfällt: Monitoring ändert keinen
+verloren, der Verlust aber gemeldet. Diese Meldung (ebenso ein L3-Status `error`, etwa eine gescheiterte Epoche) lässt
+den **Gesamtlauf fehlschlagen**: `monitoring.result` mit Status `error`, `ServiceResult->ok = false`, Adapter
+`runMonitoringWithLog()` Exit-Code 1 mit Abschlusszeile „Monitoring-Run fehlgeschlagen – Serial-Referenzen nicht
+zuverlässig gespeichert“ (Systemstatus-Seite: Fehlertoast über den bestehenden Exit-Code-Pfad). Bereinigung und
+Benachrichtigungen laufen trotzdem; bei zusätzlichem E-Mail-Fehler bleiben beide Meldungen erhalten, der Status ist
+`error` (nicht `mail_error`). Fehler einzelner Server- und Zonendiagnosen sowie reine E-Mail-Fehler behalten ihr
+bisheriges Verhalten. Tests MM01–MM06 (MM04: zweite Verbindung übernimmt den Publish-Lock während der Agentenabfrage und
+hält ihn bis nach der Speicherung ⇒ Epoche mit W vorhanden, Messung ungeordnet gespeichert, keine Lücke). Ein zusätzliches Write-ahead im Monitoring entfällt: Monitoring ändert keinen
 Zustand; der nächste ändernde Zugriff (`zone_sync`) misst unter Write-ahead erneut (Vorher-Prüfung des Agenten).
 
 **Übergang (Ergänzung 3.3):** AS4-Historie vor der Epoche sperrt nie (sie fließt als Referenz ein). Antworten ohne
@@ -1432,7 +1442,7 @@ R1 (installierter Stand nur Referenz), R2/R3 (nur gültige Berichte), E113 (Klas
 angenommen (D18). In `observe` ist eine einmalige Regression möglich, aber dauerhaft belegt. Monitoring bietet keinen
 garantierten Korrekturzeitpunkt. Scheitern Abschluss und Verlustmarke gleichzeitig, ist ein fremder Wert dieser Antwort
 verloren; erkennbar bleibt der Verlust (offenes intent). Scheitern im Monitoring Speicherung und Verlustmarke, ist der
-Messwert verloren und nur über Fehlermeldung und Log erkennbar (keine dauerhafte Sperre); er ist ein Beobachtungswert
+Messwert verloren und nur über den fehlgeschlagenen Monitoring-Lauf (Status `error`, Exit-Code 1), Fehlermeldung und Log erkennbar (keine dauerhafte Sperre); er ist ein Beobachtungswert
 ohne Zustandsänderung und wird beim nächsten `zone_sync` erneut gemessen. Ein Datenbank-Restore ist nur bei Agenten in `observe`/`enforce`
 über E81 erkennbar; sonst gilt das Verfahren in `AGENT_FENCING.md` Abschnitt 10. Während eines Rückfalls auf AS4b
 überschriebene Zwischenbeobachtungen sind nur als Lücke erkennbar, ihr Wert ist verloren.
@@ -1910,6 +1920,7 @@ Generators für `render_hash`; Entfernung der ungenutzten Tabelle `deployments` 
 
 | Datum | Änderung |
 |---|---|
+| 28.11.2026 | Abschlusskorrekturen AS5: nicht zuverlässig gespeicherte Serial-Referenzen lassen den Monitoring-Gesamtlauf fehlschlagen (Status `error`, Exit-Code 1); Epoche bereits bei der Wasserstandsermittlung unter dem Publish-Lock (Speicherpfad idempotent abgesichert); Tests MM03–MM06, Mutationen C37 (neu ausgerichtet) und C39 |
 | 28.11.2026 | Review AS5: Ablösung nur durch späteren gemessenen Anker mit RFC-`newer`-Wert (S1–S4, D18 präzisiert), ehemalige Zielserver bindend (D5, Sperren nur für aktuelle Ziele), Monitoring-Persistenz (Epoche vor beiden Zweigen, Verlustmarke `monitoring_not_stored`, Meldung `monitoring.serial_reference_lost`), E83-Reihenfolge im Write-ahead; Publish-Sperre: Web-OPcache und Nachweis aus dem Webkontext (`AGENT_FENCING.md` Abschnitt 10); Write-ahead für alle Agent-Modi einschließlich `off` bestätigt |
 | 27.11.2026 | AS5 umgesetzt: Abschnitt 5k (SerialNumber, SerialPolicy, Serial-Referenzen mit Migration 008, Write-ahead, Verlustmarken, Lückenerkennung, administrative Referenzen, Publish-Sperre); E78 und E110 umgesetzt, E129–E153; Abschnitte 0, 10 und 18 nachgeführt |
 | 25.11.2026 | E2E-Befund AS4b: `zone_verify.php` band `inc/bind_utils.php` nicht ein (HTTP 500 im Monitoring), verdeckt durch Polyfill bzw. Ersatz-Agent in den Tests; Einbindung ergänzt, Endpunkt-Test `tests/agent/as4b_zone_verify_test.php` mit Mutationsprobe; Publish-Abnahme (Lauf 31) bleibt gültig, Monitoring-Teil wird nach Rollout wiederholt (Abschnitt 5j) |

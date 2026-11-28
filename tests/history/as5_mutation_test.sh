@@ -31,7 +31,7 @@ declare -A EXPECT=(
     [C17]='^G05 ' [C18]='^G06 ' [C19]='^G07 ' [C20]='^(W02|W03|W07) ' [C21]='^W06 ' [C22]='^(W03|W06) '
     [C24]='^X07 ' [C25]='^X03 ' [C26]='^N04 ' [C27]='^(A03|W05) ' [C28]='^A02 .*Audit-Ereignis ohne Änderungsmenge'
     [C29]='^N01 ' [C30]='^C03 .*\[\[\],"exception"\]' [C31]='^(G03|G04|G08) '
-    [C32]='^N06 ' [C33]='^M23 ' [C35]='^G08 ' [C36]='^MM02 ' [C37]='^MM01 ' [C38]='^MM03 '
+    [C32]='^N06 ' [C33]='^M23 ' [C35]='^G08 ' [C36]='^MM02 ' [C37]='^MM04 ' [C38]='^MM03 ' [C39]='^MM03 '
 )
 
 # mutate <ID> <Datei relativ> <alt> <neu> <Gruppen> <Beschreibung>
@@ -132,11 +132,11 @@ mutate C33 "$R" '            if (!$later) {
             }' pure 'leerer Anker löscht frühere numerische Referenzen'
 mutate C35 "$R" "        \$serverIds = array_values(array_unique(array_merge(array_map('intval', array_keys(\$targets)), \$this->referencedServers(\$name))));" "        \$serverIds = array_map('intval', array_keys(\$targets));" G 'ehemalige Zielserver nicht bindend (D5)'
 mutate C36 "$MS" '                    $refs->recordLoss($watermark, null, (int)$it['"'"'zoneId'"'"'],' '                    (fn (...$x) => 0)($watermark, null, (int)$it['"'"'zoneId'"'"'],' M 'gescheiterte ungeordnete Monitoring-Speicherung ohne Verlustmarke'
-mutate C37 "$MS" '            if ($locked) {
-                $refs->ensureEpoch($watermark);   // AS5: Epoche vor beiden Zweigen
-            }
-' '' M 'keine Epoche bei verändertem Wasserstand'
+mutate C37 "$MS" '            (new SerialReferenceStore($this->pdo))->ensureEpoch($watermark);
+' '' M 'Epoche nicht unter dem ersten Publish-Lock (erst bei der Speicherung)'
 mutate C38 "$MS" "                \$m[] = new ServiceMessage('error', 'monitoring.serial_reference_lost', [" "                \$ignored = new ServiceMessage('error', 'monitoring.serial_reference_lost', [" M 'Verlust ohne Meldung'
+
+mutate C39 "$MS" "            return self::finish(\$m, \$report, \$serialLost ? 'error' : 'ok');" "            return self::finish(\$m, \$report, 'ok');" M 'Monitoring-Lauf trotz nicht gespeicherter Serial-Referenzen erfolgreich'
 
 echo "ERGEBNIS as5_mutation: $PASS erkannt, $FAIL nicht erkannt"
 exit $([ "$FAIL" = 0 ] && echo 0 || echo 1)
