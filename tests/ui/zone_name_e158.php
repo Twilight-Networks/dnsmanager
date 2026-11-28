@@ -4,7 +4,7 @@
  * Zweck: E158 (Paket E128) – Eingabevalidierung neuer Zonennamen über die Weboberfläche der Testkopie:
  *        V1 neuer Forward-Zonenname mit abschließendem Punkt ⇒ abgelehnt (Fehlertoast ERR_ZONE_NAME_TRAILING_DOT), keine Änderung
  *        V2 neuer Zonenname mit Großbuchstaben ⇒ weiterhin angelegt (Name unverändert gespeichert)
- *        V3 bestehende Zone mit abschließendem Punkt (Altbestand) ⇒ Seite und Bearbeitungsformular erreichbar, Bearbeiten
+ *        V3 bestehende Zone mit abschließendem Punkt (Altbestand mit NS-Record) ⇒ Seite und Formular erreichbar, Bearbeiten
  *           ohne Namensänderung (TTL) gelingt, Name unverändert
  *        V4 Sprachschlüssel ERR_ZONE_NAME_TRAILING_DOT in de, en und es vorhanden
  * Aufruf (über run.sh matrix): php zone_name_e158.php
@@ -65,22 +65,29 @@ $z = zoneE('Gross.E158.test');
 $ok($r['status'] === 302 && $z !== false && !array_filter($t, fn($x) => str_starts_with($x, 'error:')), 'V2',
     'Neuanlage mit Großbuchstaben angelegt, Name unverändert gespeichert: ' . json_encode([$r['status'], $t, $z], JSON_UNESCAPED_UNICODE));
 
-// V3: bestehende Zone mit abschließendem Punkt (Altbestand, direkt in der Datenbank) bleibt bearbeitbar
-sqlx("INSERT INTO DB.zones (name, type, ttl, prefix_length, description, soa_ns, soa_mail, soa_refresh, soa_retry, soa_expire, soa_minimum, soa_serial, changed, allow_dyndns)"
-    . " SELECT 'alt.e158.test.', type, ttl, prefix_length, 'Altbestand E158', soa_ns, soa_mail, soa_refresh, soa_retry, soa_expire, soa_minimum, soa_serial, 0, 0"
-    . " FROM DB.zones WHERE type = 'forward' ORDER BY id LIMIT 1");
-$old = zoneE('alt.e158.test.');
-sqlx("INSERT INTO DB.zone_servers (zone_id, server_id, is_master) VALUES ({$old['id']}, 1, 1)");
-$list = cgi('GET', 'pages/zones.php', '', $a);
-$edit = cgi('GET', "pages/zones.php?edit_id={$old['id']}", '', $a);
-$form = formFor($edit['body'], 'actions/zone_update.php', "editForm_{$old['id']}");
-$r = $form === null ? ['status' => 0] : postE('actions/zone_update.php', pairsE($form, ['ttl' => (string)((int)$old['ttl'] + 60)]), $a);
-$t = toasts($a);
-$new = zoneE('alt.e158.test.');
-$ok($list['status'] === 200 && str_contains($list['body'], 'alt.e158.test.') && $edit['status'] === 200 && $form !== null && $r['status'] === 302
-    && $new !== false && (int)$new['ttl'] === (int)$old['ttl'] + 60 && !array_filter($t, fn($x) => str_starts_with($x, 'error:')), 'V3',
-    'Altbestand mit abschließendem Punkt: Liste und Formular erreichbar, Bearbeiten ohne Namensänderung gelingt: '
-    . json_encode([$list['status'], $edit['status'], $r['status'], $t, $old['ttl'], $new['ttl'] ?? null], JSON_UNESCAPED_UNICODE));
+// V3: bestehende Zone mit abschließendem Punkt (Altbestand, direkt in der Datenbank wie von der früheren Neuanlage
+// erzeugt: Zone, Serverzuweisung, NS-Record) bleibt bearbeitbar; V3b dieselbe Zone ohne Punkt als Gegenprobe
+$legacy = function (string $name) use ($a): array {
+    sqlx("INSERT INTO DB.zones (name, type, ttl, prefix_length, description, soa_ns, soa_mail, soa_refresh, soa_retry, soa_expire, soa_minimum, soa_serial, changed, allow_dyndns)"
+        . " SELECT '$name', type, ttl, prefix_length, 'Altbestand E158', soa_ns, soa_mail, soa_refresh, soa_retry, soa_expire, soa_minimum, soa_serial, 0, 0"
+        . " FROM DB.zones WHERE type = 'forward' ORDER BY id LIMIT 1");
+    $old = zoneE($name);
+    sqlx("INSERT INTO DB.zone_servers (zone_id, server_id, is_master) VALUES ({$old['id']}, 1, 1)");
+    sqlx("INSERT INTO DB.records (zone_id, name, type, content, ttl, server_id) VALUES ({$old['id']}, '@', 'NS', 'ns1.u0.test.', 3600, 1)");
+    $list = cgi('GET', 'pages/zones.php', '', $a);
+    $edit = cgi('GET', "pages/zones.php?edit_id={$old['id']}", '', $a);
+    $form = formFor($edit['body'], 'actions/zone_update.php', "editForm_{$old['id']}");
+    $r = $form === null ? ['status' => 0] : postE('actions/zone_update.php', pairsE($form, ['ttl' => (string)((int)$old['ttl'] + 60)]), $a);
+    $t = toasts($a);
+    $new = zoneE($name);
+    $ok = $list['status'] === 200 && str_contains($list['body'], $name) && $edit['status'] === 200 && $form !== null && $r['status'] === 302
+        && $new !== false && (int)$new['ttl'] === (int)$old['ttl'] + 60 && !array_filter($t, fn($x) => str_starts_with($x, 'error:'));
+    return [$ok, json_encode([$list['status'], $edit['status'], $r['status'], $t, $old['ttl'], $new['ttl'] ?? null], JSON_UNESCAPED_UNICODE)];
+};
+[$okDot, $detDot] = $legacy('alt.e158.test.');
+[$okPlain, $detPlain] = $legacy('alt2.e158.test');
+$ok($okDot, 'V3', 'Altbestand mit abschließendem Punkt: Liste und Formular erreichbar, Bearbeiten ohne Namensänderung gelingt: ' . $detDot);
+$ok($okPlain, 'V3b', 'Gegenprobe ohne Punkt (gleiche Fixture): Bearbeiten gelingt: ' . $detPlain);
 
 // V4: Sprachschlüssel
 $want = ['de' => 'Der Zonenname darf nicht mit einem Punkt enden.', 'en' => 'The zone name must not end with a dot.',

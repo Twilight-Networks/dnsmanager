@@ -153,7 +153,9 @@ Im Modus `serve` liefert der Router zusätzlich die Testseiten aus `tests/ui/sho
   Altbestand mit Punkt (direkt in der Datenbank) in Liste und Formular erreichbar und ohne Namensänderung bearbeitbar;
   V4 Sprachschlüssel de/en/es; V5 Validator direkt (Neuanlage gegenüber Bearbeitung).
 - **Golden:** neue Fall-ID `zone/add_admin_trailing_dot` (Neuanlage `punkt.u0.test.` ⇒ Fehlertoast, keine Änderung).
-  Gegenüber einer Basis ohne E158 meldet `compare.php` sie als `NEU` – beabsichtigt und im PR je Fall-ID begründet.
+  Gegen eine Basis ohne E158, aufgezeichnet mit diesem Harness (dort wird die Zone angelegt):
+  `run.sh compare <SHA> <basis.json> baseline/exceptions-e158.json` – die Abweichung in `db`, `location`, `log` und
+  `toasts` dieses Falls ist beabsichtigt (E158) und je Fall-ID freigegeben.
 
 ## CSP Report-Only (U2)
 
