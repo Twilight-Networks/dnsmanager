@@ -1363,7 +1363,11 @@ jede angenommene Beobachtung in **derselben** Transaktion zusätzlich als Refere
 Vorgängerzeile wird vor dem Überschreiben gesichert, nach der Epoche zusätzlich mit Verlustmarke
 `unmirrored_observation`. Deduplizierung nur für eine unmittelbar vorangehende, geordnete Monitoring-Zeile des Paars
 mit gleichem Wasserstand und gleichen Werten – jede Zwischenzeile (Journal-Lauf ⇒ neuer Wasserstand, Admin, Verlust,
-Ordnungswechsel) verhindert sie. Der Verification Store wird für die Referenzermittlung ausschließlich über
+Ordnungswechsel) verhindert sie. Nicht angenommene Beobachtungen (veralteter Ordnungsschlüssel, Lock-Verlust in der
+Transaktion) werden ungeordnet festgehalten; das Ergebnis geht an den Aufrufer (Review AS5, Befund 1): `stale`
+(gespeichert), `failed` (nicht gespeichert, Verlustmarke `uncertain_not_stored` gespeichert) bzw. `lost` (auch die
+Marke fehlt). `recordMonitoring()` zählt entsprechend, `PublishJournal::stopOnLoss()` beendet den Lauf bei `failed`
+und `lost`, das Monitoring meldet `serial_reference_lost`. Der Verification Store wird für die Referenzermittlung ausschließlich über
 `ServerVerificationStore::rowsForName()` gelesen (E87).
 
 **Write-ahead und Persistenzfehler (E150, E151):**
@@ -1376,7 +1380,12 @@ Ordnungswechsel) verhindert sie. Der Verification Store wird für die Referenzer
   abgeschlossen, soweit möglich, sonst bleibt es offen (Sperre).
 - Die Antwort schließt das intent ab: gültiger `serial_check` ⇒ `agent_check` (Rohwerte, nie ein Nachweis); kein
   Bericht ⇒ `no_report` (`legacy`, `no_agent_response`, `no_serial_check`, `not_sent`); vorhandener, aber ungültiger
-  Bericht ⇒ Verlustmarke `serial_check_invalid`. `order_certain` ist 1 nur, wenn der Lauf nach der Antwort noch beide
+  Bericht ⇒ Verlustmarke `serial_check_invalid`. Gültig ist ein Bericht nur, wenn er in sich stimmig ist (Review AS5,
+  Befund 2; keine eigene Annahmeregel im Core): gesetzte Vergleiche `cmp_file`/`cmp_served` haben eine der vier
+  RFC-Ausprägungen und entsprechen dem Vergleich von `new_serial` mit der gelieferten Datei- bzw. ausgelieferten
+  Serial; ein Serial-Grund folgt aus ihnen wie beim Agenten (`serialReject`): `serial_undefined` ⇔ ein Vergleich
+  `undefined`, sonst `stale_serial` ⇔ ein Vergleich `older`, sonst `serial_conflict` ⇔ ein Vergleich `equal` – für
+  `reject` und `would_reject` gleichermaßen. `order_certain` ist 1 nur, wenn der Lauf nach der Antwort noch beide
   Sperren hält (sonst verspätete Antwort, D23).
 - Scheitert die Speicherung des Abschlusses bzw. einer Beobachtung, wird eine Verlustmarke geschrieben und der Lauf nach
   dem J4-Eintrag beendet (`SerialReferenceLost`, bewusste Abweichung von E64 nur im Fehlerfall). Scheitert auch die
@@ -1920,6 +1929,7 @@ Generators für `render_hash`; Entfernung der ungenutzten Tabelle `deployments` 
 
 | Datum | Änderung |
 |---|---|
+| 28.11.2026 | Review AS5 vor der Freigabe: Ergebnis der ungeordneten Speicherung (`stale`/`failed`/`lost`) wird an Monitoring und `stopOnLoss` weitergereicht; `serial_check` nur gültig, wenn Vergleiche zu Rohwerten und Serial-Grund passen; `serial_admin-cli.php status` Exit-Code 1 bei aktiver Publish-Sperre (Restore-Verfahren angepasst); Tests U01–U09, W08b/c, P06–P08, K01/K02, Mutationen C40–C43 |
 | 28.11.2026 | Abschlusskorrekturen AS5: nicht zuverlässig gespeicherte Serial-Referenzen lassen den Monitoring-Gesamtlauf fehlschlagen (Status `error`, Exit-Code 1); Epoche bereits bei der Wasserstandsermittlung unter dem Publish-Lock (Speicherpfad idempotent abgesichert); Tests MM03–MM06, Mutationen C37 (neu ausgerichtet) und C39 |
 | 28.11.2026 | Review AS5: Ablösung nur durch späteren gemessenen Anker mit RFC-`newer`-Wert (S1–S4, D18 präzisiert), ehemalige Zielserver bindend (D5, Sperren nur für aktuelle Ziele), Monitoring-Persistenz (Epoche vor beiden Zweigen, Verlustmarke `monitoring_not_stored`, Meldung `monitoring.serial_reference_lost`), E83-Reihenfolge im Write-ahead; Publish-Sperre: Web-OPcache und Nachweis aus dem Webkontext (`AGENT_FENCING.md` Abschnitt 10); Write-ahead für alle Agent-Modi einschließlich `off` bestätigt |
 | 27.11.2026 | AS5 umgesetzt: Abschnitt 5k (SerialNumber, SerialPolicy, Serial-Referenzen mit Migration 008, Write-ahead, Verlustmarken, Lückenerkennung, administrative Referenzen, Publish-Sperre); E78 und E110 umgesetzt, E129–E153; Abschnitte 0, 10 und 18 nachgeführt |

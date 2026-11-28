@@ -32,6 +32,7 @@ declare -A EXPECT=(
     [C24]='^X07 ' [C25]='^X03 ' [C26]='^N04 ' [C27]='^(A03|W05) ' [C28]='^A02 .*Audit-Ereignis ohne Änderungsmenge'
     [C29]='^N01 ' [C30]='^C03 .*\[\[\],"exception"\]' [C31]='^(G03|G04|G08) '
     [C32]='^N06 ' [C33]='^M23 ' [C35]='^G08 ' [C36]='^MM02 ' [C37]='^MM04 ' [C38]='^MM03 ' [C39]='^MM03 '
+    [C40]='^(U02|U03|U06|U07) ' [C41]='^P07 ' [C42]='^P07 ' [C43]='^K01 '
 )
 
 # mutate <ID> <Datei relativ> <alt> <neu> <Gruppen> <Beschreibung>
@@ -137,6 +138,17 @@ mutate C37 "$MS" '            (new SerialReferenceStore($this->pdo))->ensureEpoc
 mutate C38 "$MS" "                \$m[] = new ServiceMessage('error', 'monitoring.serial_reference_lost', [" "                \$ignored = new ServiceMessage('error', 'monitoring.serial_reference_lost', [" M 'Verlust ohne Meldung'
 
 mutate C39 "$MS" "            return self::finish(\$m, \$report, \$serialLost ? 'error' : 'ok');" "            return self::finish(\$m, \$report, 'ok');" M 'Monitoring-Lauf trotz nicht gespeicherter Serial-Referenzen erfolgreich'
+
+# Review AS5 vor der Freigabe: Befund 1 (uncertain), 2 (serial_check-Semantik), 3 (CLI-Exit-Code)
+SV=web/inc/app/publish/ServerVerificationStore.php
+ARP=web/inc/app/publish/AgentResponseParser.php
+mutate C40 "$SV" "            return \$this->loss(\$orderKey, \$method === 'conf_sync' ? \$attemptId : null, \$zoneId, \$zoneName, \$serverId, \$serverName,
+                'uncertain_not_stored', \$what);" "            \$this->loss(\$orderKey, \$method === 'conf_sync' ? \$attemptId : null, \$zoneId, \$zoneName, \$serverId, \$serverName,
+                'uncertain_not_stored', \$what);
+            return 'stale';" U 'gescheiterte ungeordnete Speicherung als stale gemeldet (Fehler verschluckt)'
+mutate C41 "$ARP" '            if ($derived !== $code) {' '            if (false) {' pure 'Serial-Ablehnungsgrund ohne passenden Vergleich angenommen'
+mutate C42 "$ARP" '            if ($raw === null || SerialNumber::compare($expectedSerial, $raw) !== $cmp) {' '            if (false) {' pure 'Vergleichsergebnis ohne Abgleich mit den Rohwerten angenommen'
+mutate C43 web/scripts/serial_admin-cli.php "        \$finding = (bool)\$s['publishBlocked'];" '        $finding = false;' K 'aktive Publish-Sperre ohne Exit-Code 1'
 
 echo "ERGEBNIS as5_mutation: $PASS erkannt, $FAIL nicht erkannt"
 exit $([ "$FAIL" = 0 ] && echo 0 || echo 1)

@@ -105,7 +105,10 @@ final class As5FakeAgent implements AgentClient
             'file_serial' => $f['serial'] ?? null, 'file_sha256' => $f['sha'] ?? null, 'file_reason' => null,
             'config_state' => ($f !== null || $s !== null) ? 'yes' : 'no', 'config_reason' => null,
             'served_state' => $s !== null ? 'served' : 'not_auth', 'served_serial' => $s, 'served_reason' => null,
-            'served_rcode' => 'NOERROR', 'cmp_file' => null, 'cmp_served' => null];
+            'served_rcode' => 'NOERROR',
+            // wie der Agent (dnsPreTransferCheck): Vergleich je vorhandener Datei- bzw. ausgelieferter Serial
+            'cmp_file' => $f !== null ? SerialNumber::compare($new, $f['serial']) : null,
+            'cmp_served' => $s !== null ? SerialNumber::compare($new, $s) : null];
         if (isset($this->mangle[$k])) {
             $report = ($this->mangle[$k])($report);
         }

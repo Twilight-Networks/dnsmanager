@@ -35,7 +35,12 @@
  * zone_sync-Antwort (agent/inc/dns_state.php, E103) streng aus – nur vollständig gültige Berichte (alle Pflichtfelder
  * vorhanden, Zustände aus den Wertemengen, Serials nur bei valid bzw. served, new_serial = Serial des Versuchs) sind
  * Referenzwerte; sie sind nie ein positiver Nachweis. Ein vorhandener, aber ungültiger Bericht ist ein Referenzverlust.
+ * Review AS5 (Befund 2): Gesetzte Vergleichsergebnisse (cmp_file, cmp_served) müssen zu den Rohwerten passen, und ein
+ * Serial-Ablehnungsgrund (stale_serial, serial_undefined, serial_conflict) muss aus ihnen folgen wie beim Agenten –
+ * sonst ungültig (serial_check_invalid), nie ein gültiger agent_check.
  */
+
+require_once __DIR__ . '/SerialNumber.php';
 
 final class AgentResponseParser
 {
@@ -211,6 +216,9 @@ final class AgentResponseParser
     /**
      * Verbindliche DNS-Namensnormalisierung (wie dnsNormName() des Agenten, agent/inc/dns_state.php).
      */
+    /** Serial-Ablehnungsgründe des Agenten (serialReject); nur mit passendem Vergleich gültig (Review AS5, Befund 2) */
+    public const SERIAL_CODES = ['stale_serial', 'serial_undefined', 'serial_conflict'];
+
     /** Pflichtfelder des serial_check-Berichts (agent/inc/dns_state.php dnsPreTransferCheck) */
     public const SERIAL_CHECK_FIELDS = ['decision', 'code', 'new_serial', 'file_state', 'file_serial', 'file_sha256', 'config_state',
         'served_state', 'served_serial'];
@@ -286,6 +294,31 @@ final class AgentResponseParser
         if ($servedState === 'not_auth' && $configState !== 'no') {
             // Der Agent bildet not_auth nur bei K = nein; ein Widerspruch ist kein Messergebnis
             return $bad('not_auth ohne K = nein');
+        }
+        // Review AS5 (Befund 2): Vergleichsergebnisse des Agenten (cmp_file, cmp_served) konsistent zu den Rohwerten und
+        // zum Serial-Ablehnungsgrund. Keine eigene Annahmeregel: geprüft wird nur, ob der Bericht in sich stimmig ist.
+        $cmps = [];
+        foreach (['cmp_file' => $fileSerial, 'cmp_served' => $servedSerial] as $k => $raw) {
+            $cmp = $sc[$k] ?? null;   // fehlend = kein Vergleich (Berichte ohne Serial-Grund benötigen ihn nicht)
+            if ($cmp === null) {
+                continue;
+            }
+            if (!is_string($cmp) || !in_array($cmp, [SerialNumber::NEWER, SerialNumber::OLDER, SerialNumber::EQUAL, SerialNumber::UNDEFINED], true)) {
+                return $bad($k);
+            }
+            if ($raw === null || SerialNumber::compare($expectedSerial, $raw) !== $cmp) {
+                return $bad("$k passt nicht zu den Rohwerten");
+            }
+            $cmps[] = $cmp;
+        }
+        if (in_array($code, self::SERIAL_CODES, true)) {
+            // Ableitung des Agenten (serialReject): undefined vor older vor equal
+            $derived = in_array(SerialNumber::UNDEFINED, $cmps, true) ? 'serial_undefined'
+                : (in_array(SerialNumber::OLDER, $cmps, true) ? 'stale_serial'
+                : (in_array(SerialNumber::EQUAL, $cmps, true) ? 'serial_conflict' : null));
+            if ($derived !== $code) {
+                return $bad("$code ohne passenden Vergleich");
+            }
         }
 
         return ['state' => 'valid', 'why' => null, 'report' => ['decision' => $decision, 'code' => $code, 'fileState' => $fileState,

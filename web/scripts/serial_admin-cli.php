@@ -56,7 +56,7 @@ try {
         $s = $service->status($opt['zone'] ?? null);
         echo 'Publish-Sperre: ' . ($s['publishBlocked'] ? 'AKTIV – ' . $s['publishBlockReason'] : 'nicht aktiv') . "\n";
         echo 'AS5-Epoche: ' . ($s['epoch'] === null ? 'noch keine (nur AS4-Historie)' : "Wasserstand {$s['epoch']['run_key']} seit {$s['epoch']['recorded_at']}") . "\n";
-        $finding = false;
+        $finding = (bool)$s['publishBlocked'];   // Review AS5 (Befund 3): aktive Publish-Sperre ist ein Befund (Exit 1)
         foreach ($s['zones'] as $z) {
             $d = $z['decision'];
             echo "\nZone {$z['name']} (ID {$z['id']}): DB-Serial {$z['db']}" . ($z['changed'] !== 0 ? ', ausstehend' : '')

@@ -343,10 +343,61 @@ if (!str_contains($floatBody, '120.0') || AgentResponseParser::serialCheck(['bod
 }
 t('P03 jede Abweichung ⇒ ungültig (R3-Strenge, ' . (count($cases) + 1) . ' Fälle)', $bad === [], implode(', ', $bad));
 $p = AgentResponseParser::serialCheck($resp(['decision' => 'accept', 'code' => null, 'file_state' => 'missing', 'file_serial' => null, 'file_sha256' => null,
-    'served_state' => 'not_auth', 'served_serial' => null, 'config_state' => 'no'] + $good), 100);
+    'served_state' => 'not_auth', 'served_serial' => null, 'config_state' => 'no', 'cmp_file' => null, 'cmp_served' => null] + $good), 100);
 t('P04 Neuinstallation (Zeile 6) gültig', $p['state'] === 'valid' && $p['report']['fileState'] === 'missing' && $p['report']['servedState'] === 'not_auth');
-$p = AgentResponseParser::serialCheck($resp(['new_serial' => 0, 'served_serial' => 0, 'file_serial' => 0] + $good), 0);
+$p = AgentResponseParser::serialCheck($resp(['new_serial' => 0, 'served_serial' => 0, 'file_serial' => 0, 'code' => 'serial_conflict', 'cmp_file' => 'equal',
+    'cmp_served' => 'equal'] + $good), 0);
 t('P05 Serial 0 gültig', $p['state'] === 'valid' && $p['report']['servedSerial'] === 0);
+// Review AS5 (Befund 2): Serial-Ablehnungsgründe nur mit passenden, zu den Rohwerten stimmigen Vergleichen des Agenten
+$noSerial = ['file_state' => 'missing', 'file_serial' => null, 'file_sha256' => null, 'served_state' => 'not_auth', 'served_serial' => null,
+    'config_state' => 'no', 'cmp_file' => null, 'cmp_served' => null];
+$validCases = [
+    'stale_serial (older, reject)' => $good,
+    'serial_undefined (undefined vor older)' => ['code' => 'serial_undefined', 'file_serial' => 2147483748, 'cmp_file' => 'undefined'] + $good,
+    'serial_conflict (equal, sonst newer)' => ['code' => 'serial_conflict', 'file_serial' => 100, 'cmp_file' => 'equal', 'served_serial' => 99, 'cmp_served' => 'newer'] + $good,
+    'would_reject stale_serial (observe)' => ['mode' => 'observe', 'decision' => 'would_reject'] + $good,
+    'would_reject serial_conflict (observe, nur Datei)' => ['mode' => 'observe', 'decision' => 'would_reject', 'code' => 'serial_conflict', 'file_serial' => 100,
+        'cmp_file' => 'equal', 'served_state' => 'not_auth', 'served_serial' => null, 'config_state' => 'no', 'cmp_served' => null] + $good,
+    'Reparatur Zeile 11 (nur cmp_served)' => ['file_state' => 'invalid', 'file_serial' => null, 'cmp_file' => null] + $good,
+    'nicht-serieller Grund ohne Vergleich' => ['code' => 'served_state_unknown', 'served_state' => 'unknown', 'served_serial' => null, 'cmp_file' => null, 'cmp_served' => null] + $good,
+    'Bericht ohne cmp-Felder (accept)' => array_diff_key(['decision' => 'accept', 'code' => null] + $noSerial + $good, ['cmp_file' => 1, 'cmp_served' => 1]),
+];
+$bad = [];
+foreach ($validCases as $name => $sc) {
+    $r = AgentResponseParser::serialCheck($resp($sc), 100);
+    if ($r['state'] !== 'valid') {
+        $bad[] = "$name ({$r['why']})";
+    }
+}
+t('P06 gültige Ablehnungen der drei Serial-Gründe, would_reject (observe) und bestehende Berichtsformen bleiben gültig (' . count($validCases) . ' Fälle)',
+    $bad === [], implode(', ', $bad));
+$invalidCases = [
+    'stale_serial ohne vergleichbare Serial' => ['code' => 'stale_serial'] + $noSerial + $good,
+    'would_reject stale_serial ohne vergleichbare Serial' => ['mode' => 'observe', 'decision' => 'would_reject', 'code' => 'stale_serial'] + $noSerial + $good,
+    'stale_serial ohne cmp-Felder' => array_diff_key($good, ['cmp_file' => 1, 'cmp_served' => 1]),
+    'stale_serial nur mit newer' => ['file_serial' => 99, 'served_serial' => 99, 'cmp_file' => 'newer', 'cmp_served' => 'newer'] + $good,
+    'stale_serial trotz undefined' => ['file_serial' => 2147483748, 'cmp_file' => 'undefined'] + $good,
+    'serial_undefined ohne passenden Vergleich' => ['code' => 'serial_undefined'] + $good,
+    'serial_undefined ohne Vergleich' => ['code' => 'serial_undefined'] + $noSerial + $good,
+    'serial_conflict ohne passenden Vergleich' => ['code' => 'serial_conflict'] + $good,
+    'serial_conflict ohne Vergleich' => ['mode' => 'observe', 'decision' => 'would_reject', 'code' => 'serial_conflict'] + $noSerial + $good,
+    'cmp_file widerspricht Rohwert' => ['cmp_file' => 'newer'] + $good,
+    'cmp_served widerspricht Rohwert' => ['cmp_served' => 'equal'] + $good,
+    'cmp_served ohne ausgelieferte Serial' => ['served_state' => 'not_auth', 'served_serial' => null, 'config_state' => 'no'] + $good,
+    'cmp_file ohne Dateiserial' => ['file_state' => 'invalid', 'file_serial' => null] + $good,
+    'cmp ungültiger Wert' => ['cmp_file' => 'bigger'] + $good,
+    'cmp kein String' => ['cmp_served' => 1] + $good,
+];
+$bad = [];
+foreach ($invalidCases as $name => $sc) {
+    if (AgentResponseParser::serialCheck($resp($sc), 100)['state'] !== 'invalid') {
+        $bad[] = $name;
+    }
+}
+t('P07 widersprüchliche bzw. unbelegte Serial-Gründe ⇒ ungültig (' . count($invalidCases) . ' Fälle)', $bad === [], implode(', ', $bad));
+$r = AgentResponseParser::serialCheck($resp(['code' => 'stale_serial'] + $noSerial + $good), 100);
+t('P08 ungültiger Bericht liefert keinen report (kein agent_check)', $r['state'] === 'invalid' && $r['report'] === null && $r['why'] === 'stale_serial ohne passenden Vergleich',
+    json_encode($r));
 
 // ---------------------------------------------------------------- A: Audit-Fakten und Sperrauflösung
 $c = AuditPolicy::changes('zone', 'update', [], [], [], ['serial_reference_server' => 2, 'serial_reference_served' => 0]);

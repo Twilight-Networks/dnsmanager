@@ -22,6 +22,9 @@
  *      keine Aufhebung von serial_unresolvable, Status
  *   S  Publish-Sperre (D24): fehlende FENCE_DOMAIN unterbindet Publish All, Publish Zone und DynDNS-Publish; Admin bleibt
  *   C  Code × Schema: AS5 nach 008 ohne Befund, ohne 008 fail-closed; AS4b-Code auf Schema 008 ohne Befund
+ *   U  ungeordnete Speicherung im ServerVerificationStore (Review AS5, Befund 1): stale/failed/lost im Stale- und
+ *      Lock-Verlust-Pfad, Zähler, MonitoringService und Laufabbruch über stopOnLoss
+ *   K  serial_admin-cli.php status: Exit-Code 1 bei aktiver Publish-Sperre (Review AS5, Befund 3)
  *   M  Monitoring-Persistenz (Review Punkt 3): erster AS5-Schreibvorgang bei verändertem Wasserstand mit gleichzeitigem
  *      AS4b-Lauf (Epoche, ungeordnete Werte, Rückfallerkennung), gescheiterte ungeordnete Speicherung (Verlustmarke),
  *      gescheiterte Verlustmarke (Meldung monitoring.serial_reference_lost)
@@ -340,6 +343,26 @@ if ($group('W')) {
     $d = $decide($pdo, 2);
     t('W08 ungültiger serial_check ⇒ Verlustmarke serial_check_invalid, Zone danach gesperrt', $r['status'] === 'published'
         && count($refs($pdo, "source = 'loss' AND reason = 'serial_check_invalid'")) === 1 && !$d['ok'] && $d['reason'] === 'serial_reference_lost');
+    // Review AS5 (Befund 2): would_reject stale_serial ohne belegenden Vergleich ⇒ ungültig, nie ein gültiger agent_check
+    $pdo = H2b::reset(true);
+    $a = $obs();
+    $a->file[IP1 . '|beta.h2b.test'] = ['serial' => 4000000000, 'sha' => str_repeat('b', 64)];
+    $a->served[IP1 . '|beta.h2b.test'] = 4000000000;
+    $a->mangle[IP1 . '|beta.h2b.test'] = static fn (array $r): array => ['cmp_file' => null, 'cmp_served' => null] + $r;
+    $r = $publish($pdo, $a, 2);
+    $d = $decide($pdo, 2);
+    t('W08b would_reject stale_serial ohne passenden Vergleich ⇒ serial_check_invalid statt agent_check, Zone gesperrt', $r['status'] === 'published'
+        && count($refs($pdo, "source = 'agent_check' AND server_id = 1")) === 0 && count($refs($pdo, "source = 'loss' AND reason = 'serial_check_invalid'")) === 1
+        && !$d['ok'] && $d['reason'] === 'serial_reference_lost', json_encode([$r['status'], $d]));
+    $pdo = H2b::reset(true);
+    $a = $obs();
+    $a->file[IP1 . '|beta.h2b.test'] = ['serial' => 4000000000, 'sha' => str_repeat('b', 64)];
+    $a->served[IP1 . '|beta.h2b.test'] = 4000000000;
+    $r = $publish($pdo, $a, 2);
+    $chk = $refs($pdo, "source = 'agent_check' AND server_id = 1");
+    t('W08c gültiges would_reject stale_serial des Agenten bleibt agent_check (Konfliktreferenz der Dateiserial)', $r['status'] === 'published'
+        && count($chk) === 1 && $chk[0]['decision'] === 'would_reject' && $chk[0]['code'] === 'stale_serial' && (int)$chk[0]['file_serial'] === 4000000000
+        && count($refs($pdo, "source = 'loss'")) === 0, json_encode([$r['status'], $chk]));
 }
 
 // ---------------------------------------------------------------- P: Referenzen
@@ -890,6 +913,139 @@ if ($group('S')) {
     $st = (new SerialReferenceAdminService($pdo, new FenceContext(null)))->status();
     (new SerialReferenceAdminService($pdo, new FenceContext(null)))->record(2, 'beta.h2b.test', 1, 'ns1.h2b.test', '5', null, 'Restore-Abgleich');
     t('S03 Admin-Status meldet die Sperre; Erfassung bleibt möglich', $st['publishBlocked'] === true && count($refs($pdo, "source = 'admin'")) === 1);
+}
+
+// ---------------------------------------------------------------- U: ungeordnete Speicherung im ServerVerificationStore (Review AS5, Befund 1)
+if ($group('U')) {
+    $uItem = static fn (int $served): array => ['zoneId' => 2, 'zoneName' => 'beta.h2b.test', 'serverId' => 1, 'serverName' => 'ns1.h2b.test',
+        'obs' => ['state' => 'still_served', 'reason' => null, 'served' => $served, 'fileSerial' => null, 'fileHash' => null]];
+    $svs = static fn (PDO $p): ServerVerificationStore => new ServerVerificationStore($p, null, new SerialReferenceStore($p));
+    $lossRows = static fn (PDO $p): int => count(H2b::all($p, "SELECT id FROM zone_serial_references WHERE source = 'loss' AND reason = 'uncertain_not_stored'"));
+    $uncRows = static fn (PDO $p): int => count(H2b::all($p, "SELECT id FROM zone_serial_references WHERE order_certain = 0 AND source IN ('monitoring', 'cleanup', 'conf_sync')"));
+    // Stale-Pfad (Ordnungsschlüssel kleiner als der gespeicherte): vorhandene Zeile mit Schlüssel 999
+    $stale = static function (?string $cond) use ($svs, $uItem, $trigger, $noTrigger): array {
+        $pdo = H2b::reset(true);
+        (new SerialReferenceStore($pdo))->ensureEpoch(0);
+        $svs($pdo)->recordMonitoring(999, [$uItem(500)]);
+        if ($cond !== null) {
+            $trigger($pdo, $cond);
+        }
+        $st = $svs($pdo);
+        $n = $st->recordMonitoring(3, [$uItem(600)]);
+        $noTrigger($pdo);
+        return [$pdo, $n, $st->report()];
+    };
+    [$pdo, $n, $rep] = $stale(null);
+    t('U01 Stale-Pfad, Speicherung gelingt: stale wie bisher, ungeordnete Referenz vorhanden, keine Verlustmarke',
+        $n === ['stored' => 0, 'stale' => 1, 'failed' => 0, 'lost' => 0] && $uncRows($pdo) === 1 && $lossRows($pdo) === 0 && $rep['stale'] === 1
+        && $rep['failed'] === 0 && $decide($pdo, 2)['ok'], json_encode([$n, $rep]));
+    [$pdo, $n, $rep] = $stale("NEW.source = 'monitoring' AND NEW.order_certain = 0");
+    $d = $decide($pdo, 2);
+    t('U02 Stale-Pfad, recordUncertain scheitert, Verlustmarke gespeichert ⇒ failed (nicht stale), Zähler failed, Fehler erfasst, Paar gesperrt',
+        $n === ['stored' => 0, 'stale' => 0, 'failed' => 1, 'lost' => 0] && $uncRows($pdo) === 0 && $lossRows($pdo) === 1
+        && $rep['stale'] === 0 && $rep['failed'] === 1 && $rep['lost'] === 0 && $rep['errors'] !== [] && !$d['ok'] && $d['reason'] === 'serial_reference_lost',
+        json_encode([$n, $rep, $d]));
+    [$pdo, $n, $rep] = $stale("(NEW.source = 'monitoring' AND NEW.order_certain = 0) OR NEW.source = 'loss'");
+    t('U03 Stale-Pfad, recordUncertain und Verlustmarke scheitern ⇒ lost, Zähler failed und lost, zwei Fehler erfasst',
+        $n === ['stored' => 0, 'stale' => 0, 'failed' => 0, 'lost' => 1] && $uncRows($pdo) === 0 && $lossRows($pdo) === 0
+        && $rep['failed'] === 1 && $rep['lost'] === 1 && count($rep['errors']) === 2, json_encode([$n, $rep]));
+    // MonitoringService: Normalzweig (Wasserstand bestätigt) mit stale-Zeile ⇒ Zähler bis zur Meldung
+    $pdo = H2b::reset(true);
+    (new SerialReferenceStore($pdo))->ensureEpoch(0);
+    $svs($pdo)->recordMonitoring(999, [$uItem(500)]);
+    $mon = new MonitoringService($pdo, new class implements MonitoringBackend {
+        public function serverStatus(array $server): array { return []; }
+        public function zoneConfStatus(array $server): array { return []; }
+        public function zoneStatus(string $zoneName, array $server): array { return []; }
+    }, new class implements MonitoringNotifier {
+        public function send(string $subject, string $body): array { return ['status' => 'ok']; }
+    }, false);
+    $trigger($pdo, "(NEW.source = 'monitoring' AND NEW.order_certain = 0) OR NEW.source = 'loss'");
+    $res = Closure::bind(fn () => $this->storeUnderPublishLock(0, [$uItem(600)]), $mon, MonitoringService::class)();
+    $noTrigger($pdo);
+    t('U04 MonitoringService: stale-Zeile mit gescheiterter Speicherung und Verlustmarke ⇒ lost = 1 (Grundlage der Meldung serial_reference_lost)',
+        $res['discarded'] === false && $res['stale'] === 0 && $res['lost'] === 1 && $clean($pdo), json_encode($res));
+    // Lock-Verlust-Pfad (RunLockLost in der Transaktion)
+    $lockLost = static function (?string $cond) use ($svs, $uItem, $trigger, $noTrigger): array {
+        $pdo = H2b::reset(true);
+        (new SerialReferenceStore($pdo))->ensureEpoch(0);
+        if ($cond !== null) {
+            $trigger($pdo, $cond);
+        }
+        $st = $svs($pdo);
+        $it = $uItem(700);
+        $r = Closure::bind(fn () => $this->write('cleanup', 7, 7, null, 2, 'beta.h2b.test', 1, 'ns1.h2b.test', $it['obs'],
+            static function (): void {
+                throw new RunLockLost('Test: Laufberechtigung verloren');
+            }), $st, ServerVerificationStore::class)();
+        $noTrigger($pdo);
+        return [$pdo, $r, $st->report()];
+    };
+    [$pdo, $r, $rep] = $lockLost(null);
+    t('U05 RunLockLost, Speicherung gelingt: stale wie bisher, ungeordnete Referenz vorhanden', $r === 'stale' && $uncRows($pdo) === 1
+        && $rep['stale'] === 1 && $clean($pdo), json_encode([$r, $rep]));
+    [$pdo, $r, $rep] = $lockLost("NEW.source = 'cleanup' AND NEW.order_certain = 0");
+    t('U06 RunLockLost, recordUncertain scheitert, Verlustmarke gespeichert ⇒ failed', $r === 'failed' && $lossRows($pdo) === 1
+        && $rep['failed'] === 1 && $rep['stale'] === 0 && $clean($pdo), json_encode([$r, $rep]));
+    [$pdo, $r, $rep] = $lockLost("(NEW.source = 'cleanup' AND NEW.order_certain = 0) OR NEW.source = 'loss'");
+    t('U07 RunLockLost, recordUncertain und Verlustmarke scheitern ⇒ lost', $r === 'lost' && $lossRows($pdo) === 0
+        && $rep['failed'] === 1 && $rep['lost'] === 1 && $clean($pdo), json_encode([$r, $rep]));
+    // Publish-Lauf (stopOnLoss): conf_sync-Beobachtung trifft auf eine Zeile mit höherem Schlüssel ⇒ ungeordnet; scheitert
+    // diese Speicherung, endet der Lauf (SerialReferenceLost) statt still weiterzulaufen
+    $runAbort = static function (string $cond) use ($svs, $uItem, $trigger, $noTrigger, $publish): array {
+        $pdo = H2b::reset(true);
+        (new SerialReferenceStore($pdo))->ensureEpoch(0);
+        $svs($pdo)->recordMonitoring(999, [$uItem(500)]);
+        $a = new As5FakeAgent();
+        $a->modes = [IP1 => 'observe', IP2 => 'observe'];
+        $trigger($pdo, $cond);
+        $r = $publish($pdo, $a, 2);
+        $noTrigger($pdo);
+        return [$pdo, $r, $a];
+    };
+    [$pdo, $r, $a] = $runAbort("NEW.source = 'conf_sync' AND NEW.order_certain = 0");
+    $run = H2b::all($pdo, 'SELECT result FROM publish_runs ORDER BY id DESC LIMIT 1')[0] ?? [];
+    t('U08 Publish: ungeordnete conf_sync-Beobachtung nicht speicherbar, Verlustmarke gespeichert ⇒ Laufabbruch (exception), Verlustmarke vorhanden',
+        $r['status'] === 'exception' && ($run['result'] ?? '') === 'exception' && $lossRows($pdo) === 1 && $a->syncs() !== [] && $clean($pdo),
+        json_encode([$r['status'], $run, $r['exception'] ?? null]));
+    [$pdo, $r, $a] = $runAbort("(NEW.source = 'conf_sync' AND NEW.order_certain = 0) OR NEW.source = 'loss'");
+    t('U09 Publish: zusätzlich Verlustmarke nicht speicherbar ⇒ Laufabbruch (exception), kein stiller Erfolg',
+        $r['status'] === 'exception' && $lossRows($pdo) === 0 && $clean($pdo), json_encode([$r['status'], $r['exception'] ?? null]));
+}
+
+// ---------------------------------------------------------------- K: serial_admin-cli.php status (Review AS5, Befund 3)
+if ($group('K')) {
+    $pdo = H2b::reset(true);
+    $tmp = rtrim((string)shell_exec('mktemp -d /tmp/dnsmgr-as5-cli.XXXXXX'));
+    try {
+        shell_exec('cp -a ' . escapeshellarg("$app/web") . ' ' . escapeshellarg("$tmp/web"));
+        $cli = static function (?string $domain) use ($tmp): array {
+            $c = (string)file_get_contents("$tmp/web/config/ui_config-sample.php");
+            $c = preg_replace(["/define\\('DB_NAME', *'[^']*'\\)/", "/define\\('DB_USER', *'[^']*'\\)/", "/define\\('DB_PASS', *'[^']*'\\)/",
+                "/define\\('DB_HOST', *'[^']*'\\)/", "/define\\('LOG_TARGET', *'[^']*'\\)/"],
+                ["define('DB_NAME', '" . H2b::$db . "')", "define('DB_USER', 'root')", "define('DB_PASS', '')", "define('DB_HOST', 'localhost')",
+                    "define('LOG_TARGET', 'apache')"], $c);
+            $c = (string)preg_replace('/\?>\s*$/D', '', $c);   // schließendes PHP-Tag der Beispielkonfiguration entfernen
+            if ($domain !== null) {
+                $c .= "\ndefine('FENCE_DOMAIN', '$domain');\n";
+            }
+            file_put_contents("$tmp/web/config/ui_config.php", $c);
+            exec('php ' . escapeshellarg("$tmp/web/scripts/serial_admin-cli.php") . ' status 2>/dev/null', $out, $rc);
+            return [$rc, implode("\n", $out)];
+        };
+        [$rc1, $out1] = $cli(null);
+        [$rc0, $out0] = $cli(D);
+        $st = (new SerialReferenceAdminService($pdo, new FenceContext(D)))->status();
+        $allOk = $st['zones'] !== [] && array_filter($st['zones'], static fn (array $z): bool => !($z['decision']['ok'] ?? false)) === [];
+        t('K01 aktive Publish-Sperre (FENCE_DOMAIN fehlt) bei sonst auflösbaren Entscheidungen: Sperre ausgegeben, Exit-Code 1',
+            $allOk && $rc1 === 1 && str_contains($out1, 'Publish-Sperre: AKTIV'), json_encode([$rc1, strtok($out1, "\n")]));
+        t('K02 ohne Publish-Sperre und ohne sonstige Befunde: Exit-Code 0', $allOk && $rc0 === 0 && str_contains($out0, 'Publish-Sperre: nicht aktiv'),
+            json_encode([$rc0, strtok($out0, "\n")]));
+    } finally {
+        if (str_starts_with($tmp, '/tmp/dnsmgr-as5-cli.')) {
+            shell_exec('rm -rf ' . escapeshellarg($tmp));
+        }
+    }
 }
 
 // ---------------------------------------------------------------- C: Code × Schema

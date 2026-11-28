@@ -339,9 +339,11 @@ werden weiter festgeschrieben und bleiben ausstehend (`publish_pending`). Die Ad
    `named-checkzone <zone> <datei>` auf dem Server) und mit
    `serial_admin-cli.php record --zone-id=… --zone=… --server-id=… --server=… --file=<n>|--served=<n> --evidence=…`
    erfassen (je Bestandteil ein Aufruf).
-4. `serial_admin-cli.php status` muss Exit 0 liefern (keine Sperre, jede Zone auflösbar). Erst dann `FENCE_DOMAIN`
-   zurückspielen (Rechte wie oben), den Web-OPcache wie unter „Sperre setzen“, Schritt 3, auffrischen, mit
-   `fence_admin-cli.php status` die Gleichheit der Domänen prüfen und einen ersten Publish kontrolliert ausführen.
+4. `serial_admin-cli.php status` darf außer der Publish-Sperre keinen Befund melden (jede Zone auflösbar, keine
+   Paarsperre); wegen der aktiven Sperre ist der Exit-Code hier 1. Erst dann `FENCE_DOMAIN` zurückspielen (Rechte wie
+   oben), den Web-OPcache wie unter „Sperre setzen“, Schritt 3, auffrischen, mit `fence_admin-cli.php status` die
+   Gleichheit der Domänen prüfen; `serial_admin-cli.php status` muss jetzt Exit 0 liefern. Danach einen ersten Publish
+   kontrolliert ausführen.
 
 **Code-Rückfall auf AS4b (`156f934`)**
 - Technisch ist der AS4b-Code auf Schema 008 lauffähig (die Tabelle bleibt und wird ignoriert). Sein Publish-Betrieb ist

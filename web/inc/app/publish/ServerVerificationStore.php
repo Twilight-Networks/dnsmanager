@@ -240,11 +240,9 @@ final class ServerVerificationStore
                 }
                 if (!self::accepts($row, $method, $orderKey)) {
                     $this->pdo->rollBack();
-                    $this->counts['stale']++;
                     ($this->log)('info', "[publish] Verifikation: $what veraltet (Schlüssel $orderKey/$method, vorhanden "
                         . ($row['last_run_id'] ?? 0) . '/' . $row['last_method'] . ') – nicht gespeichert');
-                    $this->uncertain($method, $orderKey, $attemptId, $zoneId, $zoneName, $serverId, $serverName, $obs, $what);
-                    return 'stale';
+                    return $this->uncertain($method, $orderKey, $attemptId, $zoneId, $zoneName, $serverId, $serverName, $obs, $what);
                 }
                 $stmt = $this->pdo->prepare('SELECT GREATEST(NOW(6), COALESCE(?, NOW(6)))');
                 $stmt->execute([$row['last_observed_at'] ?? null]);
@@ -275,10 +273,8 @@ final class ServerVerificationStore
                 return 'stored';
             } catch (RunLockLost $e) {
                 $this->rollbackQuietly();
-                $this->counts['stale']++;
                 ($this->log)('warning', "[publish] Verifikation: $what ohne Laufberechtigung – nicht gespeichert");
-                $this->uncertain($method, $orderKey, $attemptId, $zoneId, $zoneName, $serverId, $serverName, $obs, $what);
-                return 'stale';
+                return $this->uncertain($method, $orderKey, $attemptId, $zoneId, $zoneName, $serverId, $serverName, $obs, $what);
             } catch (Throwable $e) {
                 $this->rollbackQuietly();
                 $code = $e instanceof PDOException ? (int)($e->errorInfo[1] ?? 0) : 0;
@@ -299,12 +295,19 @@ final class ServerVerificationStore
     /**
      * AS5 (D23): nicht angenommene Beobachtung ohne gesicherte Ordnung festhalten (Messwerte gehen nicht verloren, lösen
      * aber nichts ab). Scheitert das, Verlustmarke.
+     *
+     * Review AS5 (Befund 1): Ergebnis wird an write() und damit an recordPublish()/recordMonitoring() weitergereicht –
+     * stale (ungeordnete Referenz gespeichert bzw. ohne Serial-Referenzen), failed (Speicherung gescheitert, Verlustmarke
+     * gespeichert), lost (auch die Verlustmarke fehlt). Zähler: stale nur bei Erfolg; sonst failed (und lost über loss()).
+     *
+     * @return string stale | failed | lost
      */
     private function uncertain(string $method, int $orderKey, ?int $attemptId, int $zoneId, string $zoneName, int $serverId,
-        string $serverName, array $obs, string $what): void
+        string $serverName, array $obs, string $what): string
     {
         if ($this->refs === null) {
-            return;
+            $this->counts['stale']++;
+            return 'stale';
         }
         try {
             [$served, $fs, $fh] = self::lastFields($obs);
@@ -315,10 +318,15 @@ final class ServerVerificationStore
             $this->refs->recordUncertain($method, $orderKey, $attemptId, $zoneId, $zoneName, $serverId, $serverName,
                 ['state' => $obs['state'], 'reason' => $reason, 'served' => $served, 'fileSerial' => $fs, 'fileHash' => $fh]);
         } catch (Throwable $e) {
+            $this->counts['failed']++;
+            $this->errors[] = "$what: ungeordnete Serial-Referenz nicht gespeichert: " . $e->getMessage();
             ($this->log)('warning', "[publish] Verifikation: $what – ungeordnete Serial-Referenz nicht gespeichert: " . $e->getMessage());
-            $this->loss($orderKey, $method === 'conf_sync' ? $attemptId : null, $zoneId, $zoneName, $serverId, $serverName,
+            return $this->loss($orderKey, $method === 'conf_sync' ? $attemptId : null, $zoneId, $zoneName, $serverId, $serverName,
                 'uncertain_not_stored', $what);
         }
+        $this->counts['stale']++;
+
+        return 'stale';
     }
 
     /** AS5 (D22): Verlustmarke; Ergebnis failed (Marke gespeichert) bzw. lost (auch die Marke fehlt) */
