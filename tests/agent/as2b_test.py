@@ -276,6 +276,19 @@ def group_e(a, state):
           and dig(f12)['serial'] == 1, json.dumps([r['status'], j(r, 'code'), zr(r)]))
     write_inc([])
     rndc_reload()
+    # Regel b: verwaiste .conf nicht eingebunden, db.<base> von keiner Anweisung referenziert (Rest nach gescheitertem Löschen)
+    s14 = 'e14rest.as2b-solo.test'
+    put_managed_raw(s14, zone_text(s14, 1))
+    with open(f'{CONFDIR}/{s14}.conf', 'w') as fh:
+        fh.write(conf_text(s14))
+    shutil.chown(f'{CONFDIR}/{s14}.conf', 'www-data', 'www-data')
+    before = sha(ZONESCONF)
+    r = a.cl(keep_list(state, [s14, u]))
+    z14 = zr(r).get(s14, {})
+    check(G, 'E14 Regel b: nicht eingebunden und nicht referenziert (Wiederholung nach gescheitertem Löschen) ⇒ entfernt, nicht eindeutige weiter behalten',
+          z14.get('conf') == 'removed' and z14.get('file') == 'removed' and not os.path.exists(f'{CONFDIR}/{s14}.conf') and not os.path.exists(managed(s14))
+          and zr(r).get(u, {}).get('conf') == 'kept' and j(r, 'code') == 'cleanup_incomplete' and j(r, 'effect') == 'partial',
+          json.dumps([r['status'], j(r, 'code'), zr(r)]))
     # Konfiguration nicht eindeutig: Zonenanweisung einer anderen Klasse verweist auf dieselbe verwaltete Datei
     x13 = 'e13amb.as2b-solo.test'
     zsn(a, x13, 1)
@@ -622,12 +635,14 @@ MUTATIONS = [
     ('MV23 Identitätsprüfung des übergebenen Pfads entfernt (E154)', DS,
      "    if ($managedPath !== null && !dnsIsManagedPathOf($config, $managedPath, $zone)) {\n        return ['state' => 'undeterminable', 'reason' => 'zone_file_mismatch', 'ancestor' => null];\n    }\n",
      "", None, 'E'),
-    ('MV25 Cleanup löscht trotz nicht eindeutiger Zuordnung (E159)', CL, "        if ($n['name'] === null) {\n            $retained[$base] =",
-     "        if (false) {\n            $retained[$base] =", 'mv_e159', None),
-    ('MV26 Cleanup löscht nicht eingebundene Verwaiste (E159)', CL, "        } elseif (!isset($included[$orphanReal[$base]])) {",
-     "        } elseif (false) {", 'mv_e159_inc', None),
-    ('MV27 Eindeutigkeit nur über Klasse IN (Review Punkt 2)', DV, "            foreach ($z[2]['file'] ?? [] as $f) {",
-     "            foreach ($z[1] === 'IN' ? ($z[2]['file'] ?? []) : [] as $f) {", None, 'E'),
+    ('MV25 Cleanup löscht trotz nicht eindeutiger Zuordnung (E159)', CL, "        } elseif ($inc || $refs !== 0) {",
+     "        } elseif (false) {", 'mv_e159', None),
+    ('MV26 Cleanup löscht nicht eingebundene Verwaiste mit fremder Anweisung (E159)', CL, "            if (!$inc) {\n                // Anweisung mit db.<base>",
+     "            if (false) {\n                // Anweisung mit db.<base>", 'mv_e159_inc', None),
+    ('MV29 fehlender Nachweis wie „nicht referenziert“ (E159)', CL, "        $refs = $verifyNames['refs'][(string)$base] ?? null;",
+     "        $refs = $verifyNames['refs'][(string)$base] ?? 0;", 'mv_e159_budget', None),
+    ('MV27 Eindeutigkeit nur über Klasse IN (Review Punkt 2)', DV, "        foreach ($z[2]['file'] ?? [] as $f) {",
+     "        foreach ($z[1] === 'IN' ? ($z[2]['file'] ?? []) : [] as $f) {", None, 'E'),
     ('MV28 mehrere abschließende Punkte als Pfadidentität (Review Punkt 4)', DS, "        && !str_ends_with($x, '..') && dnsNormName($x) === $zone;",
      "        && dnsNormName($x) === $zone;", None, 'E'),
     ('MV24 verwaltete Kontrollzone in anderer Schreibweise nicht erkannt (E157)', DS,
@@ -708,6 +723,16 @@ def mut_scenarios(a, state, name):
         cs_other_spelling(a, n, 'MG.as2b-solo.test', 1)
         r = a.cl(keep_list(state, [n]))
         check(G, 'e159', r['status'] == 409 and os.path.exists(f'{CONFDIR}/{n}.conf') and os.path.exists(managed(n)), json.dumps([r['status'], zr(r)]))
+    elif name == 'mv_e159_budget':
+        # Vorabnachweis übersprungen (Restzeit), .conf nicht eingebunden ⇒ ohne Nachweis nie entfernen
+        n = 'mb.as2b-solo.test'
+        put_managed_raw(n, zone_text(n, 1))
+        with open(f'{CONFDIR}/{n}.conf', 'w') as fh:
+            fh.write(conf_text(n))
+        shutil.chown(f'{CONFDIR}/{n}.conf', 'www-data', 'www-data')
+        hold_lock_for(4.5)
+        r = a.cl(keep_list(state, [n]))
+        check(G, 'e159_budget', r['status'] == 409 and os.path.exists(f'{CONFDIR}/{n}.conf') and os.path.exists(managed(n)), json.dumps([r['status'], zr(r), v(r)]))
     elif name == 'mv_e159_inc':
         n = 'mi.as2b-solo.test'
         put_managed_raw(n, zone_text(n, 1))

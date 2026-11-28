@@ -7,9 +7,10 @@
 # die den echten named voraussetzen: agentPreTransferGate() (AS2a, Vorher-Prüfung) und die AS2b-Nachverifikation
 # (agentVerifyLoaded, agentCleanupNames, agentVerifyRemoved; Ergebnis jeweils unknown ohne Abfrage). Alle übrigen
 # Änderungen bleiben aktiv. Der Produktionscode enthält keinen solchen Schalter; der Modus off ist nicht betroffen.
-# E128 (E159): zone_cleanup entfernt in observe/enforce nur Verwaiste mit eindeutig nachgewiesenem Namen. Der Ersatz von
-# agentCleanupNames meldet deshalb je Basisname einen nachgewiesenen Namen (den Basisnamen), damit die AS1-Fälle den
-# Löschpfad weiter prüfen; die Einbindungsprüfung in zones.conf bleibt aktiv, die Nachverifikation bleibt unknown.
+# E128 (E159): zone_cleanup entfernt in observe/enforce nur nachgewiesen zuzuordnende Verwaiste. Der Ersatz von
+# agentCleanupNames bildet den Nachweis der Sandbox nach (dort gibt es keine fremden Zonenanweisungen): eingebundene
+# .conf ⇒ Name = Basisname; nicht eingebundene ⇒ ohne Namen und ohne Referenz (refs 0). So prüfen die AS1-Fälle den
+# Löschpfad und die Wiederholung nach gescheitertem Löschen weiter; die Nachverifikation bleibt unknown.
 #
 # Aufruf (root, Test-VM): as2b_as1_regression.sh <Prüfstand> <Referenz-Checkout Basis> <Ergebnisverzeichnis> [Gruppen]
 set -euo pipefail
@@ -28,7 +29,7 @@ subs = [
      "    return verifyLoadedNotAttempted($zoneName, 'as1_regression');"),
     ('agent/inc/dns_verify.php',
      '    return verifyCleanupNames($config, $bases);',
-     "    return ['names' => array_combine(array_map('strval', $bases), array_map(static fn ($b) => ['name' => (string)$b, 'reason' => null], $bases)), 'proof' => ['state' => 'skipped', 'reason' => 'as1_regression', 'ms' => 0, 'remaining_ms' => 0]];"),
+     "    $inc = array_flip(zonesConfIncludes((string)@file_get_contents((string)$config['zones_conf_file']))); $names = []; $refs = []; foreach ($bases as $b) { $real = realpath(rtrim((string)$config['zone_conf_dir'], '/') . '/' . $b . '.conf'); $in = $real !== false && isset($inc[$real]); $names[(string)$b] = ['name' => $in ? (string)$b : null, 'reason' => $in ? null : 'as1_regression']; $refs[(string)$b] = $in ? 1 : 0; } return ['names' => $names, 'proof' => ['state' => 'skipped', 'reason' => 'as1_regression', 'ms' => 0, 'remaining_ms' => 0], 'refs' => $refs];"),
     ('agent/inc/dns_verify.php',
      '    return verifyRemoved($config, $names, $reloadStatus, $reloadEnd);',
      "    return verifyRemoved($config, array_map(static fn ($n) => ['name' => null, 'reason' => 'as1_regression'], $names), $reloadStatus, $reloadEnd);"),

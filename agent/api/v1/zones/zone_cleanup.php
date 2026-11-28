@@ -28,11 +28,14 @@
  * unknown, E92/E124; nach gescheitertem Reload nur still_served oder unknown, E122) und verification ergänzt.
  * HTTP-Status, message, effect und die übrigen Felder bleiben unverändert.
  *
- * E128 (Review, E159): In observe/enforce wird eine verwaiste .conf nur entfernt, wenn ihr Zonenname eindeutig nachgewiesen
- * ist (agentCleanupNames, vor dem Schreiben von zones.conf) UND die .conf in der bisherigen zones.conf eingebunden ist
- * (sonst stammt die gefundene Zonenanweisung nicht aus ihr). Andernfalls bleiben .conf, db.<base> und der Include
- * erhalten (fail-closed; zones[].served = unknown mit dem Grund). Sind alle Verwaisten betroffen: 409 orphan_unresolved,
- * effect none, keine Änderung, kein Reload; sonst cleanup_incomplete mit effect partial. Modus off unverändert.
+ * E128 (Review, E159): In observe/enforce entscheidet der Vorabnachweis (agentCleanupNames, vor dem Schreiben von
+ * zones.conf) je verwaister .conf: entfernt wird sie (samt db.<base> und Include) nur, wenn
+ *   a) ihr Zonenname eindeutig nachgewiesen ist und die .conf in der bisherigen zones.conf eingebunden ist, oder
+ *   b) sie nicht eingebunden ist und keine Zonenanweisung irgendeiner Klasse db.<base> referenziert (gültiger Nachweis;
+ *      z. B. Wiederholung nach gescheitertem Löschen – nichts verwendet die Datei).
+ * Andernfalls bleiben .conf, db.<base> und der Include erhalten (fail-closed; zones[].served = unknown mit dem Grund).
+ * Sind alle Verwaisten betroffen: 409 orphan_unresolved, effect none, keine Änderung, kein Reload; sonst
+ * cleanup_incomplete mit effect partial. Modus off unverändert.
  *
  * Sicherheit:
  * - Zugriff nur mit gültigem Bearer-Token
@@ -222,19 +225,24 @@ if (empty($orphanConfFiles)) {
 // Nur mit ausreichender Restzeit und mit eigener Abschnittsfrist; Preflight, Reload und Antwort behalten ihr Budget.
 $verifyNames = $as2 ? agentCleanupNames($config, array_map('strval', array_keys($orphanConfFiles))) : null;
 
-// === E128 (E159): Löschentscheidung VOR dem Schreiben von zones.conf ===
-// Entfernt wird nur eine Verwaiste mit eindeutig nachgewiesenem Namen, deren .conf in der bisherigen zones.conf
-// eingebunden ist. Alle übrigen bleiben vollständig erhalten (.conf, db.<base>, Include).
+// === E128 (E159): Löschentscheidung VOR dem Schreiben von zones.conf (Regeln a/b im Dateikopf) ===
 $retained = [];   // safe-zone-name => Grund
 if ($as2) {
     $included = array_flip(zonesConfIncludes((string)$oldZonesConf));
     foreach ($orphanConfFiles as $base => $file) {
         $n = $verifyNames['names'][(string)$base] ?? ['name' => null, 'reason' => 'zone_name_unresolved'];
-        if ($n['name'] === null) {
+        $inc = isset($included[$orphanReal[$base]]);
+        $refs = $verifyNames['refs'][(string)$base] ?? null;   // null: kein gültiger Nachweis
+        if ($n['name'] !== null) {
+            if (!$inc) {
+                // Anweisung mit db.<base> stammt nicht aus der verwaisten .conf (fremde Anweisung)
+                $retained[$base] = 'orphan_not_included';
+            }
+        } elseif ($inc || $refs !== 0) {
+            // nicht eindeutig zugeordnet, Konfiguration unbestimmbar bzw. db.<base> weiter referenziert
             $retained[$base] = (string)($n['reason'] ?? 'zone_name_unresolved');
-        } elseif (!isset($included[$orphanReal[$base]])) {
-            $retained[$base] = 'orphan_not_included';
         }
+        // sonst: nicht eingebunden und von keiner Zonenanweisung referenziert ⇒ entfernen (Regel b)
     }
 }
 if ($retained !== [] && count($retained) === count($orphanConfFiles)) {

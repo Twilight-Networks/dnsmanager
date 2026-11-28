@@ -248,7 +248,8 @@ Betriebshinweise:
   verweisen mehrere Anweisungen auf sie, bleibt das Ergebnis `unknown` (`zone_name_unresolved` bzw.
   `zone_name_ambiguous`).
 - E159: In `observe`/`enforce` entfernt der Cleanup eine Verwaiste nur bei eindeutig nachgewiesenem Namen und in
-  `zones.conf` eingebundener `.conf`; sonst bleiben `.conf`, Zonendatei und Include erhalten (`zones[].served_reason`
+  `zones.conf` eingebundener `.conf` – oder, wenn sie nicht eingebunden ist und keine Zonenanweisung ihre Zonendatei
+  referenziert (Wiederholung nach gescheitertem Löschen); sonst bleiben `.conf`, Zonendatei und Include erhalten (`zones[].served_reason`
   nennt den Grund, z. B. `orphan_not_included` oder `budget_exhausted`). Sind alle Verwaisten betroffen, antwortet der
   Agent mit 409 `orphan_unresolved` ohne Änderung. Abhilfe: Ursache klären (Konfiguration, fremde Anweisung, Restzeit)
   und den Cleanup erneut auslösen; im Modus `off` gilt das bisherige Verhalten.

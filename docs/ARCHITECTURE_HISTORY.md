@@ -1495,9 +1495,11 @@ unverändert.
   Namens über alle Klassen). Die Nachweisrunde nach dem Reload prüft K ebenfalls mit diesem Pfad. Keine Ableitung des
   Namens aus dem Dateinamen; eine Anweisung einer fremden Zone, die auf `db.<base>` verweist, wird nicht verwendet.
 - **E159** (Review) Cleanup fail-closed: In `observe`/`enforce` entfernt `zone_cleanup` eine verwaiste `.conf` samt
-  `db.<base>` und Include nur, wenn ihr Name nach E156 eindeutig nachgewiesen ist UND die `.conf` in der bisherigen
-  `zones.conf` eingebunden ist (sonst stammt die gefundene Anweisung nicht aus ihr). Die Entscheidung fällt nach dem
-  Vorabnachweis und vor dem Schreiben von `zones.conf`; behaltene Verwaiste bleiben vollständig erhalten (`.conf`,
+  `db.<base>` und Include nur, wenn (a) ihr Name nach E156 eindeutig nachgewiesen ist UND die `.conf` in der bisherigen
+  `zones.conf` eingebunden ist (sonst stammt die gefundene Anweisung nicht aus ihr), oder (b) die `.conf` nicht
+  eingebunden ist und bei gültigem Konfigurationsnachweis keine Zonenanweisung irgendeiner Klasse `db.<base>`
+  referenziert (z. B. Wiederholung nach gescheitertem Löschen, bisheriger Wiederholungsvertrag; nichts verwendet die
+  Datei). Die Entscheidung fällt nach dem Vorabnachweis und vor dem Schreiben von `zones.conf`; behaltene Verwaiste bleiben vollständig erhalten (`.conf`,
   `db.<base>`, Include) und werden mit `served = unknown` und dem Grund (`zone_name_unresolved`, `zone_name_ambiguous`,
   `config_undeterminable`, `budget_exhausted`, `orphan_not_included`) gemeldet. Sind alle Verwaisten betroffen: 409
   `orphan_unresolved`, `effect none`, keine Änderung, kein Reload (Core: `rejected`); sonst `cleanup_incomplete` mit
@@ -1524,8 +1526,8 @@ Stand: Verhalten wie bisher (`unknown`). Vorhandene Dateien und Konfigurationen 
 **Tests** – `as2b_pure_test.php` Gruppe E (E01–E28: Pfadidentität, K mit Pfad, Namensauflösung, Kontrollzone, Klassen
 CH/HS, mehrere abschließende Punkte), `as2b_test.py` Gruppe E (T1–T7, T11 je Namensform: Großbuchstaben, abschließender
 Punkt, beides, Reverse mit Großbuchstaben; enforce und observe; E10–E13 Cleanup-Negativfälle mit realer
-Löschentscheidung), N08/R06 auf abweichende Schreibweise umgestellt, R03/B01/B04 auf E159 (bewusst: kein Löschen ohne
-eindeutige Zuordnung bzw. ohne Vorabnachweis), Mutationen MV09 (angepasst), MV20–MV28; AS1-Regression
+Löschentscheidung, E14 Regel b), N08/R06 auf abweichende Schreibweise umgestellt, R03/B01/B04 auf E159 (bewusst: kein
+Löschen ohne eindeutige Zuordnung bzw. ohne Vorabnachweis), Mutationen MV09 (angepasst), MV20–MV29; AS1-Regression
 (`as2b_as1_regression.sh`): Ersatz von `agentCleanupNames` meldet nachgewiesene Namen, damit der Löschpfad geprüft bleibt;
 `tests/ui/zone_name_e158.php` (V1–V5, V1b/V1c Reverse) und Golden-Fall `zone/add_admin_trailing_dot`.
 
@@ -1988,7 +1990,7 @@ Reihenfolge: H2a → H2b → H2c (parallel zu H2b möglich) → H2d → AS → H
 | E156 | (E128) Namen verwaister Dateien über genau eine Zonenanweisung mit `file` = `db.<base>` und K gegen diesen Pfad; E123 bleibt | umgesetzt (E128) |
 | E157 | (E128) Verwaltete Kontrollzone unabhängig von Schreibweise und abschließendem Punkt erkannt; Konfigurationsverzeichnis nicht lesbar ⇒ verwaltet | umgesetzt (E128) |
 | E158 | Neue Zonennamen ohne abschließenden Punkt (`validateZoneInput`, nur Neuanlage, auch Reverse-Präfix); Großbuchstaben zulässig; Altbestand unverändert | umgesetzt (E128-PR, getrennt dokumentiert) |
-| E159 | (E128, Review) Cleanup entfernt in observe/enforce nur Verwaiste mit eindeutig nachgewiesenem Namen und eingebundener `.conf`; sonst alles behalten (409 `orphan_unresolved` bzw. `cleanup_incomplete`) | umgesetzt (E128) |
+| E159 | (E128, Review) Cleanup entfernt in observe/enforce nur Verwaiste mit eindeutig nachgewiesenem Namen und eingebundener `.conf` oder – nicht eingebunden – ohne jede referenzierende Zonenanweisung; sonst alles behalten (409 `orphan_unresolved` bzw. `cleanup_incomplete`) | umgesetzt (E128) |
 | B-M1-1 | Befund: Während BIND eine große Zone lädt, können Abfragen an unbeteiligte Zonen ausbleiben; AS2a-`zone_sync` kann dann nach E103 Zeile 3 mit `served_state_unknown` ablehnen (fail-closed, Teilverteilung) | dokumentiert; bei der Planung von AS4 ausdrücklich zu berücksichtigen, sonst vor AS6 gesondert beheben |
 
 **Weitere offene Implementierungsdetails:** genaue Tabellen-/Spaltennamen und Codes;

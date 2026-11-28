@@ -309,6 +309,10 @@ if (run('E')) {
     t('E26 Pfadidentität: kanonisch, Großbuchstaben, ein Punkt gültig; zwei/drei Punkte am Ende und innere Doppelpunkte ungültig', $bad === [], implode(', ', $bad));
     t('E27 K mit Pfad db.<Name>.. für eine nicht konfigurierte Zone ⇒ zone_file_mismatch (nicht „nein“)',
         dnsZoneConfigState($cfg, 'new2.test', $proofOf([]), "$z/db.new2.test..")['reason'] === 'zone_file_mismatch');
+    // E159: Referenzen je verwaistem Pfad über alle Klassen (Grundlage der Löschentscheidung)
+    $pr = $withClass($withClass($pIn, 'foo.test', 'CH', "$z/db.foo.test"), '', 'IN', "$z/db.root");
+    t('E29 verifyTargetRefs: IN und CH auf db.foo.test ⇒ 2, Wurzel auf db.root ⇒ 1, unreferenziert ⇒ 0',
+        count(verifyTargetRefs($pr, "$z/db.foo.test")) === 2 && verifyTargetRefs($pr, "$z/db.root") === [''] && verifyTargetRefs($pr, "$z/db.none") === []);
     t('E28 verwaist db.x.test.. mit passender Anweisung ⇒ zone_name_unresolved', verifyOrphanNames($cfg, $proofOf(['x.test' => "$z/db.x.test.."]), ['x.test..'])['x.test..']
         === ['name' => null, 'reason' => 'zone_name_unresolved']);
 }

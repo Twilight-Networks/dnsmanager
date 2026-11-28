@@ -223,15 +223,7 @@ function verifyOrphanNames(array $config, array $proof, array $bases): array {
             continue;
         }
         $target = verifyOrphanTarget($config, $base);
-        $stmts = [];
-        foreach ($proof['zones'] as $z) {
-            foreach ($z[2]['file'] ?? [] as $f) {
-                if (dnsResolveConfPath((string)$f, $proof['directory']) === $target) {
-                    $stmts[] = $z[0];
-                    break;
-                }
-            }
-        }
+        $stmts = verifyTargetRefs($proof, $target);
         if (count($stmts) > 1) {
             $out[$base] = ['name' => null, 'reason' => 'zone_name_ambiguous'];
             continue;
@@ -246,6 +238,25 @@ function verifyOrphanNames(array $config, array $proof, array $bases): array {
 /** E128 (E156): verwalteter Pfad einer verwaisten .conf (Basisname ist bereits safeZoneName-konform) */
 function verifyOrphanTarget(array $config, string $base): string {
     return rtrim((string)$config['zone_data_dir'], '/') . '/db.' . $base;
+}
+
+/**
+ * E128 (E156, E159): Namen aller Zonenanweisungen (jede Klasse, auch die Wurzel ""), deren file auf $target auflöst.
+ *
+ * @return list<string>
+ */
+function verifyTargetRefs(array $proof, string $target): array {
+    $stmts = [];
+    foreach ($proof['zones'] as $z) {
+        foreach ($z[2]['file'] ?? [] as $f) {
+            if (dnsResolveConfPath((string)$f, $proof['directory']) === $target) {
+                $stmts[] = $z[0];
+                break;
+            }
+        }
+    }
+
+    return $stmts;
 }
 
 // ------------------------------------------------------------------------------------------------------------------
@@ -384,7 +395,13 @@ function verifyCleanupNames(array $config, array $bases): array {
         return ['names' => $open($reason), 'proof' => $meta('undeterminable', $proof['reason'])];
     }
 
-    return ['names' => verifyOrphanNames($config, $proof, $bases), 'proof' => $meta('ok', null)];
+    // E159: Zahl der Zonenanweisungen je verwaistem Pfad (nur mit gültigem Nachweis; sonst fehlt der Eintrag)
+    $refs = [];
+    foreach ($bases as $b) {
+        $refs[(string)$b] = count(verifyTargetRefs($proof, verifyOrphanTarget($config, (string)$b)));
+    }
+
+    return ['names' => verifyOrphanNames($config, $proof, $bases), 'proof' => $meta('ok', null), 'refs' => $refs];
 }
 
 /**
