@@ -223,7 +223,13 @@ function verifyOrphanNames(array $config, array $proof, array $bases): array {
             continue;
         }
         $target = verifyOrphanTarget($config, $base);
-        $stmts = verifyTargetRefs($proof, $target);
+        $tr = verifyTargetRefs($proof, $target);
+        if (!$tr['complete']) {
+            // Nachreview E159: nicht auflösbarer file-Pfad in der Konfiguration ⇒ Referenzlage unbestimmt
+            $out[$base] = ['name' => null, 'reason' => 'config_refs_unresolved'];
+            continue;
+        }
+        $stmts = $tr['names'];
         if (count($stmts) > 1) {
             $out[$base] = ['name' => null, 'reason' => 'zone_name_ambiguous'];
             continue;
@@ -243,20 +249,131 @@ function verifyOrphanTarget(array $config, string $base): string {
 /**
  * E128 (E156, E159): Namen aller Zonenanweisungen (jede Klasse, auch die Wurzel ""), deren file auf $target auflöst.
  *
- * @return list<string>
+ * Nachreview E159: Ein file-Pfad, den dnsResolveConfPath() nicht eindeutig auflöst (relative Pfade mit „.“ bzw. „..“,
+ * „//“, relativ ohne directory – BIND selbst akzeptiert solche Pfade), kann auf $target verweisen: complete = false.
+ * Eine unvollständige Ermittlung ist nie „keine Referenz“.
+ *
+ * @return array{names: list<string>, complete: bool}
  */
 function verifyTargetRefs(array $proof, string $target): array {
     $stmts = [];
+    $complete = true;
     foreach ($proof['zones'] as $z) {
         foreach ($z[2]['file'] ?? [] as $f) {
-            if (dnsResolveConfPath((string)$f, $proof['directory']) === $target) {
+            $resolved = dnsResolveConfPath((string)$f, $proof['directory']);
+            if ($resolved === null) {
+                $complete = false;
+            } elseif ($resolved === $target) {
                 $stmts[] = $z[0];
                 break;
             }
         }
     }
 
-    return $stmts;
+    return ['names' => $stmts, 'complete' => $complete];
+}
+
+/**
+ * Nachreview E159: Zonenanweisungen der effektiven Konfiguration NACH dem Schreiben der Kandidaten-zones.conf (ein Aufruf
+ * named-checkconf -p -x; ohne Zonenzahl des laufenden Servers, die vor dem Reload noch den alten Stand hat).
+ *
+ * @return array{state: string, reason: ?string, zones: array, directory: ?string}
+ */
+function verifyZonesNow(array $config): array {
+    $fail = static fn (string $r): array => ['state' => 'undeterminable', 'reason' => $r, 'zones' => [], 'directory' => null];
+    $checkconf = (string)($config['bind_named_checkconf'] ?? '/usr/bin/named-checkconf');
+    $conf = (string)($config['bind_named_conf_path'] ?? '/etc/bind/named.conf');
+    $x = agentRunProcess([$checkconf, '-p', '-x', $conf], AGENT_CAP_CHECKCONF);
+    if ($x['status'] !== 'ok' || $x['exit_code'] !== 0) {
+        return $fail('checkconf_print_' . ($x['status'] === 'ok' ? 'rc' : $x['status']));
+    }
+    $px = dnsParseCheckconf($x['output']);
+    if (!$px['ok']) {
+        return $fail('checkconf_print_format');
+    }
+    $dirs = $px['options']['directory'] ?? [];
+    if (count($dirs) !== 1 || ($directory = dnsResolveConfPath($dirs[0], null)) === null) {
+        return $fail('directory_unresolved');
+    }
+
+    return ['state' => 'ok', 'reason' => null, 'zones' => $px['zones'], 'directory' => $directory];
+}
+
+/**
+ * Nachreview E159 (rein): Nachweis der Herkunft nach dem Entfernen der Kandidaten-Includes. Ein Include ist kein
+ * Herkunftsnachweis (named-checkconf ordnet Anweisungen keiner Quelldatei zu); bestätigt wird deshalb an der effektiven
+ * Konfiguration, die BIND selbst aus dem Include-Baum bildet:
+ *   - keine Anweisung (jede Klasse) referenziert db.<base> mehr; alle file-Pfade eindeutig auflösbar;
+ *   - die nachgewiesene Zone eines Kandidaten nach Regel a ist entfallen;
+ *   - sonst hat sich nichts geändert: genau diese Zonen sind entfallen, keine weitere ist entfallen oder hinzugekommen
+ *     (verschachtelte Includes, wirkungslose zones.conf ⇒ fail-closed).
+ *
+ * @param array $pre    ['zones' => …, 'directory' => …] des Vorabnachweises (vor der Änderung)
+ * @param array $post   verifyZonesNow() nach dem Schreiben der Kandidaten-zones.conf
+ * @param array<string, ?string> $remove Basisname => nachgewiesener Zonenname (Regel a) bzw. null (Regel b)
+ *
+ * @return array<string, string> Basisname => Grund für nicht bestätigte Kandidaten (leer: alle bestätigt)
+ */
+function verifyRemovalDecide(array $config, array $pre, array $post, array $remove): array {
+    $all = static fn (string $why): array => array_fill_keys(array_map('strval', array_keys($remove)), $why);
+    if ($post['state'] !== 'ok') {
+        return $all(verifyNotStarted($post['reason']) ? 'budget_exhausted' : 'config_undeterminable');
+    }
+    $count = static function (array $zones): array {
+        $c = [];
+        foreach ($zones as $z) {
+            $k = $z[1] . ' ' . $z[0];
+            $c[$k] = ($c[$k] ?? 0) + 1;
+        }
+        return $c;
+    };
+    $after = $count($post['zones']);
+    $fail = [];
+    foreach ($remove as $base => $name) {
+        $refs = verifyTargetRefs($post, verifyOrphanTarget($config, (string)$base));
+        if (!$refs['complete']) {
+            $fail[(string)$base] = 'config_refs_unresolved';
+        } elseif ($refs['names'] !== [] || ($name !== null && isset($after['IN ' . $name]))) {
+            $fail[(string)$base] = $name !== null ? 'orphan_origin_unproven' : 'orphan_still_referenced';
+        }
+    }
+    if ($fail !== []) {
+        return $fail;
+    }
+    $before = $count($pre['zones']);
+    $expected = [];
+    foreach ($remove as $name) {
+        if ($name !== null) {
+            $expected['IN ' . $name] = ($expected['IN ' . $name] ?? 0) + 1;
+        }
+    }
+    $diff = [];
+    foreach ($before + $after as $k => $_) {
+        $d = ($before[$k] ?? 0) - ($after[$k] ?? 0);
+        if ($d !== 0) {
+            $diff[$k] = $d;
+        }
+    }
+    ksort($diff);
+    ksort($expected);
+
+    return $diff === $expected ? [] : $all('config_change_unexpected');
+}
+
+/**
+ * Nachreview E159: Herkunftsnachweis nach dem Schreiben der Kandidaten-zones.conf (unter der Agent-Sperre). Läuft nur mit
+ * ausreichender Restzeit und mit eigener Abschnittsfrist, die Reload und Antwort ihr Budget lässt; sonst fail-closed.
+ *
+ * @return array<string, string> wie verifyRemovalDecide()
+ */
+function verifyRemovalProof(array $config, array $pre, array $remove): array {
+    $keep = AGENT_CAP_RNDC_RELOAD + VERIFY_RESPONSE_RESERVE + AGENT_PROC_KILL_MAX;
+    if (agentRemaining() < $keep + AGENT_PROC_MIN_RUNTIME) {
+        return array_fill_keys(array_map('strval', array_keys($remove)), 'budget_exhausted');
+    }
+    $post = agentWithSectionDeadline(agentWorkDeadline() - $keep, static fn (): array => verifyZonesNow($config));
+
+    return verifyRemovalDecide($config, $pre, $post, $remove);
 }
 
 // ------------------------------------------------------------------------------------------------------------------
@@ -366,7 +483,10 @@ function verifyLoaded(array $config, string $zoneName, float $reloadEnd): array 
  *
  * @param array<int, string> $bases
  *
- * @return array{names: array<string, array{name: ?string, reason: ?string}>, proof: array}
+ * @return array{names: array<string, array{name: ?string, reason: ?string}>, proof: array,
+ *               refs?: array<string, ?int>, pre?: array{zones: array, directory: ?string}}
+ *         refs (E159, nur mit gültigem Nachweis): Zahl der Zonenanweisungen je Basisname, deren file auf db.<base> auflöst;
+ *         null bei nicht vollständig auflösbaren file-Pfaden. pre: Zonenanweisungen vor der Änderung (Herkunftsnachweis).
  */
 function verifyCleanupNames(array $config, array $bases): array {
     $t0 = microtime(true);
@@ -395,13 +515,16 @@ function verifyCleanupNames(array $config, array $bases): array {
         return ['names' => $open($reason), 'proof' => $meta('undeterminable', $proof['reason'])];
     }
 
-    // E159: Zahl der Zonenanweisungen je verwaistem Pfad (nur mit gültigem Nachweis; sonst fehlt der Eintrag)
+    // E159: Zahl der Zonenanweisungen je verwaistem Pfad (nur mit gültigem Nachweis und vollständig auflösbaren Pfaden;
+    // sonst null bzw. kein Eintrag) und die Zonenanweisungen vor der Änderung (Vergleich im Herkunftsnachweis)
     $refs = [];
     foreach ($bases as $b) {
-        $refs[(string)$b] = count(verifyTargetRefs($proof, verifyOrphanTarget($config, (string)$b)));
+        $r = verifyTargetRefs($proof, verifyOrphanTarget($config, (string)$b));
+        $refs[(string)$b] = $r['complete'] ? count($r['names']) : null;
     }
 
-    return ['names' => verifyOrphanNames($config, $proof, $bases), 'proof' => $meta('ok', null), 'refs' => $refs];
+    return ['names' => verifyOrphanNames($config, $proof, $bases), 'proof' => $meta('ok', null), 'refs' => $refs,
+        'pre' => ['zones' => $proof['zones'], 'directory' => $proof['directory']]];
 }
 
 /**
@@ -562,6 +685,11 @@ function agentVerifyOnce(array $config, string $zoneName): array {
 
 function agentVerifyLoaded(array $config, string $zoneName, float $reloadEnd): array {
     return verifyLoaded($config, $zoneName, $reloadEnd);
+}
+
+/** Nachreview E159: Einstiegspunkt des Herkunftsnachweises (die AS1-Regression ersetzt ihn in ihrer Kopie) */
+function agentRemovalProof(array $config, array $pre, array $remove): array {
+    return verifyRemovalProof($config, $pre, $remove);
 }
 
 function agentCleanupNames(array $config, array $bases): array {

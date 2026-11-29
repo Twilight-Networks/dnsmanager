@@ -12,7 +12,8 @@
  *   N  Zonennamen aus dem Konfigurationsnachweis (E123)
  *   E  E128: Identität und verwalteter Pfad (E154 dnsIsManagedPathOf/dnsZoneConfigState mit Pfad, E156 Namen verwaister
  *      Dateien mit Großbuchstaben bzw. abschließendem Punkt, mehrdeutig und abweichend, E157 verwaltete Kontrollzone;
- *      Review: Eindeutigkeit über alle Klassen CH/HS, höchstens ein abschließender Punkt)
+ *      Review: Eindeutigkeit über alle Klassen CH/HS, höchstens ein abschließender Punkt; Nachreview E159: nicht
+ *      auflösbare file-Pfade ⇒ Referenzlage unbestimmt, Herkunftsnachweis verifyRemovalDecide)
  *   Mit Ersatzprogrammen für dig, named-checkconf, named-checkzone und rndc (Linux, root; kein BIND, kein Netzwerk):
  *   C  Rundenspeicher der Kontrollzone (Wiederverwendung nur in derselben Runde und für denselben Nachweis)
  *   S  Abschnittsfrist (inc/proc.php)
@@ -312,7 +313,51 @@ if (run('E')) {
     // E159: Referenzen je verwaistem Pfad über alle Klassen (Grundlage der Löschentscheidung)
     $pr = $withClass($withClass($pIn, 'foo.test', 'CH', "$z/db.foo.test"), '', 'IN', "$z/db.root");
     t('E29 verifyTargetRefs: IN und CH auf db.foo.test ⇒ 2, Wurzel auf db.root ⇒ 1, unreferenziert ⇒ 0',
-        count(verifyTargetRefs($pr, "$z/db.foo.test")) === 2 && verifyTargetRefs($pr, "$z/db.root") === [''] && verifyTargetRefs($pr, "$z/db.none") === []);
+        count(verifyTargetRefs($pr, "$z/db.foo.test")['names']) === 2 && verifyTargetRefs($pr, "$z/db.root") === ['names' => [''], 'complete' => true]
+        && verifyTargetRefs($pr, "$z/db.none") === ['names' => [], 'complete' => true]);
+    // Nachreview E159, Punkt 3: nicht auflösbare file-Pfade sind nie „keine Referenz“
+    $withFile = static function (array $p, string $name, string $file): array {
+        $p['list'][] = [$name, 'IN', '_default', 'master'];
+        $p['zones'][] = [$name, 'IN', ['type' => ['master'], 'file' => [$file]]];
+        return $p;
+    };
+    $bad = [];
+    foreach (['../zones/db.foo.test', './db.foo.test', 'zones//db.foo.test', "$z/./db.foo.test", "$z/../zones/db.foo.test"] as $f) {
+        $r = verifyTargetRefs($withFile($pIn, 'bar.test', $f), "$z/db.foo.test");
+        if ($r['complete'] !== false) {
+            $bad[] = $f;
+        }
+    }
+    $noDir = $withFile($pIn, 'bar.test', 'db.rel');
+    $noDir['directory'] = null;
+    if (verifyTargetRefs($noDir, "$z/db.foo.test")['complete'] !== false) {
+        $bad[] = 'relativ ohne directory';
+    }
+    t('E30 verifyTargetRefs: Pfade mit „..“, „.“, „//“ bzw. relativ ohne directory ⇒ unvollständig; absolut ⇒ vollständig', $bad === []
+        && verifyTargetRefs($pIn, "$z/db.foo.test") === ['names' => ['foo.test'], 'complete' => true], implode(', ', $bad));
+    t('E31 Namensauflösung bei nicht auflösbarem Pfad in der Konfiguration ⇒ config_refs_unresolved', verifyOrphanNames($cfg, $withFile($pIn, 'bar.test', '../x/db.y'), ['foo.test'])['foo.test']
+        === ['name' => null, 'reason' => 'config_refs_unresolved']);
+    // Nachreview E159, Punkt 1: Herkunftsnachweis an der effektiven Konfiguration nach dem Entfernen der Includes
+    $pre = $proofOf(['foo.test' => "$z/db.foo.test", 'keep.test' => "$z/db.keep.test"]);
+    $postOk = $proofOf(['keep.test' => "$z/db.keep.test"]);
+    t('E32 Zone entfallen, keine Referenz, sonst unverändert ⇒ bestätigt', verifyRemovalDecide($cfg, $pre, $postOk, ['foo.test' => 'foo.test']) === []);
+    t('E33 fremde Anweisung mit db.<base> bleibt nach dem Entfernen des Includes ⇒ orphan_origin_unproven',
+        verifyRemovalDecide($cfg, $pre, $pre, ['foo.test' => 'foo.test']) === ['foo.test' => 'orphan_origin_unproven']);
+    t('E34 Zone bleibt mit anderer Datei konfiguriert ⇒ orphan_origin_unproven',
+        verifyRemovalDecide($cfg, $pre, $withFile($postOk, 'foo.test', "$z/db.other"), ['foo.test' => 'foo.test']) === ['foo.test' => 'orphan_origin_unproven']);
+    t('E35 weitere Zone entfallen (verschachtelter Include) ⇒ config_change_unexpected für alle',
+        verifyRemovalDecide($cfg, $pre, $proofOf([]), ['foo.test' => 'foo.test']) === ['foo.test' => 'config_change_unexpected']);
+    t('E36 nach dem Entfernen nicht auflösbarer Pfad ⇒ config_refs_unresolved',
+        verifyRemovalDecide($cfg, $pre, $withFile($postOk, 'bar.test', '../db.x'), ['foo.test' => 'foo.test']) === ['foo.test' => 'config_refs_unresolved']);
+    $preB = $proofOf(['keep.test' => "$z/db.keep.test"]);
+    t('E37 Regel b: unreferenziert, unverändert ⇒ bestätigt; weiter referenziert ⇒ orphan_still_referenced',
+        verifyRemovalDecide($cfg, $preB, $preB, ['rest.test' => null]) === []
+        && verifyRemovalDecide($cfg, $preB, $withFile($preB, 'other.test', "$z/db.rest.test"), ['rest.test' => null]) === ['rest.test' => 'orphan_still_referenced']);
+    t('E38 Nachweis nach dem Entfernen unbestimmbar bzw. wegen der Frist nicht gestartet ⇒ alle behalten',
+        verifyRemovalDecide($cfg, $pre, ['state' => 'undeterminable', 'reason' => 'checkconf_print_rc', 'zones' => [], 'directory' => null], ['foo.test' => 'foo.test', 'r.test' => null])
+            === ['foo.test' => 'config_undeterminable', 'r.test' => 'config_undeterminable']
+        && verifyRemovalDecide($cfg, $pre, ['state' => 'undeterminable', 'reason' => 'checkconf_print_not_started', 'zones' => [], 'directory' => null], ['foo.test' => 'foo.test'])
+            === ['foo.test' => 'budget_exhausted']);
     t('E28 verwaist db.x.test.. mit passender Anweisung ⇒ zone_name_unresolved', verifyOrphanNames($cfg, $proofOf(['x.test' => "$z/db.x.test.."]), ['x.test..'])['x.test..']
         === ['name' => null, 'reason' => 'zone_name_unresolved']);
 }

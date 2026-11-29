@@ -1494,20 +1494,30 @@ unverändert.
   und K mit genau diesem Pfad = ja (sonst `zone_name_unresolved`; K verlangt Klasse IN und genau einen Eintrag des
   Namens über alle Klassen). Die Nachweisrunde nach dem Reload prüft K ebenfalls mit diesem Pfad. Keine Ableitung des
   Namens aus dem Dateinamen; eine Anweisung einer fremden Zone, die auf `db.<base>` verweist, wird nicht verwendet.
-- **E159** (Review) Cleanup fail-closed: In `observe`/`enforce` entfernt `zone_cleanup` eine verwaiste `.conf` samt
-  `db.<base>` und Include nur, wenn (a) ihr Name nach E156 eindeutig nachgewiesen ist UND die `.conf` in der bisherigen
-  `zones.conf` eingebunden ist (sonst stammt die gefundene Anweisung nicht aus ihr), oder (b) die `.conf` nicht
-  eingebunden ist und bei gültigem Konfigurationsnachweis keine Zonenanweisung irgendeiner Klasse `db.<base>`
-  referenziert (z. B. Wiederholung nach gescheitertem Löschen, bisheriger Wiederholungsvertrag; nichts verwendet die
-  Datei). Die Entscheidung fällt nach dem Vorabnachweis und vor dem Schreiben von `zones.conf`; behaltene Verwaiste bleiben vollständig erhalten (`.conf`,
-  `db.<base>`, Include) und werden mit `served = unknown` und dem Grund (`zone_name_unresolved`, `zone_name_ambiguous`,
-  `config_undeterminable`, `budget_exhausted`, `orphan_not_included`) gemeldet. Sind alle Verwaisten betroffen: 409
-  `orphan_unresolved`, `effect none`, keine Änderung, kein Reload (Core: `rejected`); sonst `cleanup_incomplete` mit
-  `effect partial` (Core: `partial`). Modus `off` unverändert.
-- **E157** `dnsControlZoneState()`: Die Kontrollzone gilt auch dann als verwaltet (`managed`, kein Nachweis über
-  REFUSED), wenn ihre Datei ein verwalteter Pfad in anderer Schreibweise ist oder im Konfigurationsverzeichnis eine
-  `<X>.conf` mit `dnsNormName(X)` = Kontrollzone liegt; ein nicht lesbares Konfigurationsverzeichnis gilt als verwaltet
-  (fail-closed).
+- **E159** (Review, Nachreview) Cleanup fail-closed (`observe`/`enforce`; `off` unverändert). Ein Include ist kein
+  Herkunftsnachweis (`named-checkconf -px` ordnet Anweisungen keiner Quelldatei zu, siehe 5g „Grenzen“). Ablauf unter der
+  Agent-Sperre:
+  1. Vorabnachweis vor jeder Änderung (E156): Name und Referenzen je Verwaister. Referenzen sind nur vollständig, wenn
+     jeder `file`-Pfad aller Anweisungen eindeutig auflösbar ist; Pfade mit `.`, `..`, `//` oder relativ ohne
+     `directory` – von BIND akzeptiert und geladen (Live-Test E17) – machen die Referenzlage unbestimmt
+     (`config_refs_unresolved`, `refs = null`), nie „keine Referenz“.
+  2. Kandidat ist eine Verwaiste nur, wenn (a) ihr Name eindeutig nachgewiesen und ihre `.conf` in der bisherigen
+     `zones.conf` eingebunden ist, oder (b) ihre `.conf` nicht eingebunden ist und bei vollständigem Nachweis keine
+     Anweisung irgendeiner Klasse `db.<base>` referenziert (Wiederholung nach gescheitertem Löschen). Sonst behalten.
+  3. Die neue `zones.conf` entsteht aus der bisherigen Include-Liste: nur Includes der Kandidaten entfallen, alle übrigen
+     bleiben an ihrer Position, nicht eingebundene Dateien werden nie neu eingebunden.
+  4. Nach Schreiben und Preflight: Herkunftsnachweis an der effektiven Konfiguration (ein `named-checkconf -p -x`, die
+     BIND aus dem vollständigen Include-Baum bildet): keine Anweisung referenziert `db.<base>` mehr, alle Pfade auflösbar,
+     die Zone eines Kandidaten nach (a) ist entfallen, und genau diese Zonen sind entfallen – keine weitere entfallen oder
+     hinzugekommen. Damit sind verschachtelte Includes, eine `.conf` ohne die erwartete Anweisung und eine wirkungslose
+     `zones.conf` abgedeckt, ohne den Include-Baum selbst zu parsen. Nicht bestätigte Kandidaten werden behalten (Include
+     zurück an seine Position, zweite Runde); bleibt keiner oder scheitert auch die zweite Runde, wird die bisherige
+     `zones.conf` wiederhergestellt und nichts gelöscht. Der Nachweis läuft nur mit Restzeit für Reload und Antwort.
+  5. Erst danach Löschen und Reload. Behaltene melden `served = unknown` mit dem Grund (`zone_name_unresolved`,
+     `zone_name_ambiguous`, `config_undeterminable`, `config_refs_unresolved`, `budget_exhausted`, `orphan_not_included`,
+     `orphan_origin_unproven`, `orphan_still_referenced`, `config_change_unexpected`, `removal_proof_incomplete`).
+  Alle behalten ⇒ 409 `orphan_unresolved`, `effect none` (Core: `rejected`); sonst `cleanup_incomplete`, `effect partial`
+  (Core: `partial`).
 - **E158** (getrennt von E128, Web-Vertrag) `validateZoneInput()` lehnt bei der Neuanlage Zonennamen mit abschließendem
   Punkt ab, bei Reverse-Zonen auch ein Präfix mit Punkt am Ende vor dem Suffix (`ERR_ZONE_NAME_TRAILING_DOT`, de/en/es); Großbuchstaben bleiben zulässig. Bearbeitungen bestehender Zonen
   prüfen den unveränderlichen Namen nicht (`requirePrefix = false`), Altbestände mit Punkt bleiben bearbeitbar und
@@ -1526,8 +1536,9 @@ Stand: Verhalten wie bisher (`unknown`). Vorhandene Dateien und Konfigurationen 
 **Tests** – `as2b_pure_test.php` Gruppe E (E01–E28: Pfadidentität, K mit Pfad, Namensauflösung, Kontrollzone, Klassen
 CH/HS, mehrere abschließende Punkte), `as2b_test.py` Gruppe E (T1–T7, T11 je Namensform: Großbuchstaben, abschließender
 Punkt, beides, Reverse mit Großbuchstaben; enforce und observe; E10–E13 Cleanup-Negativfälle mit realer
-Löschentscheidung, E14 Regel b), N08/R06 auf abweichende Schreibweise umgestellt, R03/B01/B04 auf E159 (bewusst: kein
-Löschen ohne eindeutige Zuordnung bzw. ohne Vorabnachweis), Mutationen MV09 (angepasst), MV20–MV29; AS1-Regression
+Löschentscheidung, E14 Regel b, E15 Include ohne Herkunft, E16 keine Neueinbindung, E17 Pfade mit „..“/„/./“), N08/R06
+auf abweichende Schreibweise umgestellt, R03/B01/B04 auf E159 (bewusst: kein Löschen ohne eindeutige Zuordnung bzw. ohne
+Vorabnachweis), Mutationen MV09 (angepasst), MV20–MV33; Pure E01–E38; AS1-Regression
 (`as2b_as1_regression.sh`): Ersatz von `agentCleanupNames` meldet nachgewiesene Namen, damit der Löschpfad geprüft bleibt;
 `tests/ui/zone_name_e158.php` (V1–V5, V1b/V1c Reverse) und Golden-Fall `zone/add_admin_trailing_dot`.
 
@@ -1990,7 +2001,7 @@ Reihenfolge: H2a → H2b → H2c (parallel zu H2b möglich) → H2d → AS → H
 | E156 | (E128) Namen verwaister Dateien über genau eine Zonenanweisung mit `file` = `db.<base>` und K gegen diesen Pfad; E123 bleibt | umgesetzt (E128) |
 | E157 | (E128) Verwaltete Kontrollzone unabhängig von Schreibweise und abschließendem Punkt erkannt; Konfigurationsverzeichnis nicht lesbar ⇒ verwaltet | umgesetzt (E128) |
 | E158 | Neue Zonennamen ohne abschließenden Punkt (`validateZoneInput`, nur Neuanlage, auch Reverse-Präfix); Großbuchstaben zulässig; Altbestand unverändert | umgesetzt (E128-PR, getrennt dokumentiert) |
-| E159 | (E128, Review) Cleanup entfernt in observe/enforce nur Verwaiste mit eindeutig nachgewiesenem Namen und eingebundener `.conf` oder – nicht eingebunden – ohne jede referenzierende Zonenanweisung; sonst alles behalten (409 `orphan_unresolved` bzw. `cleanup_incomplete`) | umgesetzt (E128) |
+| E159 | (E128, Review, Nachreview) Cleanup in observe/enforce: Kandidaten nach Vorabnachweis (Regeln a/b, unvollständige Referenzen ⇒ behalten), zones.conf aus der bisherigen Include-Liste, Herkunftsnachweis an der effektiven Konfiguration nach dem Entfernen der Includes; sonst alles behalten (409 `orphan_unresolved` bzw. `cleanup_incomplete`) | umgesetzt (E128) |
 | B-M1-1 | Befund: Während BIND eine große Zone lädt, können Abfragen an unbeteiligte Zonen ausbleiben; AS2a-`zone_sync` kann dann nach E103 Zeile 3 mit `served_state_unknown` ablehnen (fail-closed, Teilverteilung) | dokumentiert; bei der Planung von AS4 ausdrücklich zu berücksichtigen, sonst vor AS6 gesondert beheben |
 
 **Weitere offene Implementierungsdetails:** genaue Tabellen-/Spaltennamen und Codes;
@@ -2001,6 +2012,7 @@ Generators für `render_hash`; Entfernung der ungenutzten Tabelle `deployments` 
 
 | Datum | Änderung |
 |---|---|
+| 29.11.2026 | Nachreview E159: Herkunftsnachweis an der effektiven Konfiguration nach dem Entfernen der Includes (Include allein kein Nachweis, verschachtelte Includes fail-closed), zones.conf aus der bisherigen Include-Liste ohne Neueinbindung, nicht auflösbare file-Pfade ⇒ Referenzlage unbestimmt |
 | 28.11.2026 | Review E128: Cleanup fail-closed bei nicht eindeutiger Zuordnung bzw. nicht eingebundener `.conf` (E159), Eindeutigkeit über alle Klassen, höchstens ein abschließender Punkt in der Pfadidentität, E158 auch für Reverse-Präfixe |
 | 28.11.2026 | E128 umgesetzt (Abschnitt 5l): Zonenidentität normalisiert, verwalteter Pfad aus der Schreibweise der Anfrage (E154–E157); E158 neue Zonennamen ohne abschließenden Punkt; Register E128 umgesetzt |
 | 28.11.2026 | Nachreview AS5: Serial-Gründe im `serial_check` nur mit Vergleich zu jeder vorhandenen Roh-Serial gültig (P09, Mutation C44) |

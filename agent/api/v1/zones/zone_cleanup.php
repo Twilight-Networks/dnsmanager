@@ -245,12 +245,13 @@ if ($as2) {
         // sonst: nicht eingebunden und von keiner Zonenanweisung referenziert ⇒ entfernen (Regel b)
     }
 }
-if ($retained !== [] && count($retained) === count($orphanConfFiles)) {
-    // Keine Verwaiste nachweislich zuzuordnen: keine Änderung, kein Reload
+// Antwort, wenn keine Verwaiste nachweislich entfernt werden darf: keine Änderung, kein Reload (zones.conf unverändert
+// bzw. wiederhergestellt)
+$respondRetained = static function () use (&$retained, $orphanConfFiles, $verifyNames, $releaseLock): void {
     $zoneResults = [];
     foreach ($orphanConfFiles as $base => $file) {
         $zoneResults[] = ['zone' => (string)$base, 'conf' => 'kept', 'file' => 'kept',
-            'name' => $verifyNames['names'][(string)$base]['name'] ?? null, 'served' => 'unknown', 'served_reason' => $retained[$base]];
+            'name' => $verifyNames['names'][(string)$base]['name'] ?? null, 'served' => 'unknown', 'served_reason' => $retained[$base] ?? 'zone_name_unresolved'];
     }
     $releaseLock();
     sendJsonResponse(409, [
@@ -263,77 +264,138 @@ if ($retained !== [] && count($retained) === count($orphanConfFiles)) {
         'zones' => $zoneResults,
         'verification' => ['rounds' => 0, 'elapsed_ms' => 0, 'window_ms' => 0, 'control_queries' => 0, 'name_proof' => $verifyNames['proof']]
     ]);
+};
+if ($retained !== [] && count($retained) === count($orphanConfFiles)) {
+    $respondRetained();
 }
 
 // === A/B: neue zones.conf ohne die zu entfernenden Includes im Speicher erzeugen ===
-$includes = [];
-foreach ($keepPaths as $real) {
-    $includes[] = 'include "' . $real . '";';
-}
-foreach ($retained as $base => $why) {
-    $includes[] = 'include "' . $orphanReal[$base] . '";';   // E128 (E159): behaltene Verwaiste bleiben eingebunden
-}
-$zonesConfContent = implode("\n", $includes) . "\n";
-// Die Sicherung der bisherigen zones.conf (für Rollback) liegt bereits vollständig gelesen vor (E98, oben).
-
-// === C: zones.conf atomar ersetzen (Temp-Datei im selben Verzeichnis + rename) ===
-// Bei Fehler bleibt die bisherige zones.conf unverändert (kein Rollback nötig).
-if (!writeTextFileAtomic($zonesConfPath, $zonesConfContent)) {
-    $releaseLock();
-    sendJsonResponse(500, ['status' => 'error', 'message' => 'Fehler beim Schreiben von zones.conf']);
-}
-
-// === Verbindlicher named-checkconf-Preflight – VOR dem Löschen der Orphans und vor dem Reload ===
-$preflight = $as2 ? agentCheckconfTimed($config) : checkBindConfig();
-if (!$preflight['ok']) {
-    $preflightTimeout = $as2 && $preflight['status'] !== 'ok';
-    // Alte zones.conf wiederherstellen (atomar) bzw. entfernen, falls sie vorher nicht existierte.
-    // Es wurden noch keine Orphan-Dateien gelöscht; kein Reload.
-    $restored = $zonesConfExisted
-        ? writeTextFileAtomic($zonesConfPath, $oldZonesConf, $oldZonesConfPerms)
-        : (pathState($zonesConfPath) === 'absent' || @unlink($zonesConfPath));   // E99
-    // AS1: wiederhergestellten Zustand dauerhaft machen
-    $restored = $restored && syncDirectory(dirname($zonesConfPath));
-
-    if (!$restored) {
-        error_log('[zone_cleanup] ROLLBACK FEHLGESCHLAGEN: zones.conf konnte nach named-checkconf-Fehler nicht wiederhergestellt werden');
-        $releaseLock();
-        sendJsonResponse(500, [
-            'status' => 'error',
-            'message' => 'named-checkconf fehlgeschlagen und Wiederherstellung der zones.conf fehlgeschlagen – manuelle Prüfung der BIND-Konfiguration erforderlich. Keine Orphans entfernt, kein Reload.',
-            'rollback' => 'failed',
-            'check_output' => trim($preflight['output']),
-            'exit_code' => $preflight['exit_code']
-        ] + ($as2 ? ['effect' => 'unknown'] : []));
-    }
-
-    // Diagnose: Ist der wiederhergestellte vorherige Zustand gültig? (löst keinen Reload aus)
-    $previous = $as2 ? agentCheckconfTimed($config) : checkBindConfig();
-    $message = 'BIND-Konfigurationsprüfung (named-checkconf) fehlgeschlagen – zones.conf wiederhergestellt, keine Orphans entfernt, kein Reload';
-    $response = [
-        'status' => 'error',
-        'check_output' => trim($preflight['output']),
-        'exit_code' => $preflight['exit_code'],
-        'rollback' => 'ok',
-        'previous_config_valid' => $previous['ok'],
-        'removed_conf' => [],
-        'removed_zone_files' => []
-    ];
-    if (!$previous['ok']) {
-        $message .= ' (Hinweis: auch der wiederhergestellte vorherige Zustand ist laut named-checkconf ungültig)';
-        $response['previous_check_output'] = trim($previous['output']);
-    }
-    $response['message'] = $message;
-    if ($as2) {
-        $response['effect'] = 'none';   // zones.conf nachweislich wiederhergestellt, nichts gelöscht, kein Reload
-        if ($preflightTimeout) {
-            $response['code'] = 'check_timeout';
-            $response['message'] = 'BIND-Konfigurationsprüfung nicht abgeschlossen (Frist) – zones.conf wiederhergestellt, keine Orphans entfernt, kein Reload';
+// Nachreview E159 (observe/enforce): Ausgangspunkt ist die bisherige Include-Liste; nur zur Entfernung freigegebene
+// Includes entfallen, alle übrigen bleiben an ihrer Position, nicht eingebundene Dateien werden nie neu eingebunden.
+// Modus off: bisherige Bildung aus den behaltenen .conf-Dateien (unverändert).
+$oldIncludes = zonesConfIncludes((string)$oldZonesConf);
+$buildZonesConf = static function (array $removeSet) use ($as2, $keepPaths, $oldIncludes): string {
+    $includes = [];
+    foreach ($as2 ? $oldIncludes : $keepPaths as $path) {
+        if (!$as2 || !isset($removeSet[$path])) {
+            $includes[] = 'include "' . $path . '";';
         }
     }
+    return implode("\n", $includes) . "\n";
+};
+// Kandidaten: Basisname => nachgewiesener Zonenname (Regel a) bzw. null (Regel b; im Modus off alle Verwaisten)
+$candidates = [];
+foreach ($orphanConfFiles as $base => $file) {
+    if (!isset($retained[$base])) {
+        $candidates[$base] = $as2 ? ($verifyNames['names'][(string)$base]['name'] ?? null) : null;
+    }
+}
+// Die Sicherung der bisherigen zones.conf (für Rollback) liegt bereits vollständig gelesen vor (E98, oben).
 
-    $releaseLock();
-    sendJsonResponse($as2 && $preflightTimeout ? 503 : 422, $response);
+// Nachreview E159: höchstens zwei Runden aus Schreiben, Preflight und Herkunftsnachweis. Nicht bestätigte Kandidaten werden
+// behalten (ihr Include bleibt); bleibt kein Kandidat bzw. scheitert auch die zweite Runde, wird die bisherige zones.conf
+// wiederhergestellt und nichts entfernt.
+for ($round = 1; ; $round++) {
+    $removeSet = [];
+    foreach ($candidates as $base => $name) {
+        $removeSet[$orphanReal[$base]] = true;
+    }
+    $zonesConfContent = $buildZonesConf($removeSet);
+
+    // === C: zones.conf atomar ersetzen (Temp-Datei im selben Verzeichnis + rename) ===
+    // Bei Fehler bleibt die bisherige zones.conf unverändert (kein Rollback nötig).
+    if (!writeTextFileAtomic($zonesConfPath, $zonesConfContent)) {
+        $releaseLock();
+        sendJsonResponse(500, ['status' => 'error', 'message' => 'Fehler beim Schreiben von zones.conf']);
+    }
+
+    // === Verbindlicher named-checkconf-Preflight – VOR dem Löschen der Orphans und vor dem Reload ===
+    $preflight = $as2 ? agentCheckconfTimed($config) : checkBindConfig();
+    if (!$preflight['ok']) {
+        $preflightTimeout = $as2 && $preflight['status'] !== 'ok';
+        // Alte zones.conf wiederherstellen (atomar) bzw. entfernen, falls sie vorher nicht existierte.
+        // Es wurden noch keine Orphan-Dateien gelöscht; kein Reload.
+        $restored = $zonesConfExisted
+            ? writeTextFileAtomic($zonesConfPath, $oldZonesConf, $oldZonesConfPerms)
+            : (pathState($zonesConfPath) === 'absent' || @unlink($zonesConfPath));   // E99
+        // AS1: wiederhergestellten Zustand dauerhaft machen
+        $restored = $restored && syncDirectory(dirname($zonesConfPath));
+
+        if (!$restored) {
+            error_log('[zone_cleanup] ROLLBACK FEHLGESCHLAGEN: zones.conf konnte nach named-checkconf-Fehler nicht wiederhergestellt werden');
+            $releaseLock();
+            sendJsonResponse(500, [
+                'status' => 'error',
+                'message' => 'named-checkconf fehlgeschlagen und Wiederherstellung der zones.conf fehlgeschlagen – manuelle Prüfung der BIND-Konfiguration erforderlich. Keine Orphans entfernt, kein Reload.',
+                'rollback' => 'failed',
+                'check_output' => trim($preflight['output']),
+                'exit_code' => $preflight['exit_code']
+            ] + ($as2 ? ['effect' => 'unknown'] : []));
+        }
+
+        // Diagnose: Ist der wiederhergestellte vorherige Zustand gültig? (löst keinen Reload aus)
+        $previous = $as2 ? agentCheckconfTimed($config) : checkBindConfig();
+        $message = 'BIND-Konfigurationsprüfung (named-checkconf) fehlgeschlagen – zones.conf wiederhergestellt, keine Orphans entfernt, kein Reload';
+        $response = [
+            'status' => 'error',
+            'check_output' => trim($preflight['output']),
+            'exit_code' => $preflight['exit_code'],
+            'rollback' => 'ok',
+            'previous_config_valid' => $previous['ok'],
+            'removed_conf' => [],
+            'removed_zone_files' => []
+        ];
+        if (!$previous['ok']) {
+            $message .= ' (Hinweis: auch der wiederhergestellte vorherige Zustand ist laut named-checkconf ungültig)';
+            $response['previous_check_output'] = trim($previous['output']);
+        }
+        $response['message'] = $message;
+        if ($as2) {
+            $response['effect'] = 'none';   // zones.conf nachweislich wiederhergestellt, nichts gelöscht, kein Reload
+            if ($preflightTimeout) {
+                $response['code'] = 'check_timeout';
+                $response['message'] = 'BIND-Konfigurationsprüfung nicht abgeschlossen (Frist) – zones.conf wiederhergestellt, keine Orphans entfernt, kein Reload';
+            }
+        }
+
+        $releaseLock();
+        sendJsonResponse($as2 && $preflightTimeout ? 503 : 422, $response);
+    }
+
+    if (!$as2) {
+        break;
+    }
+    // === Nachreview E159: Herkunftsnachweis an der effektiven Konfiguration nach dem Entfernen der Includes ===
+    $failing = agentRemovalProof($config, $verifyNames['pre'] ?? ['zones' => [], 'directory' => null], $candidates);
+    if ($failing === []) {
+        break;
+    }
+    foreach ($failing as $base => $why) {
+        $retained[$base] = $why;
+        unset($candidates[$base]);
+    }
+    if ($candidates === [] || $round >= 2) {
+        foreach ($candidates as $base => $name) {
+            $retained[$base] = 'removal_proof_incomplete';
+        }
+        // bisherige zones.conf wiederherstellen; es wurde noch nichts gelöscht, kein Reload
+        $restored = $zonesConfExisted
+            ? writeTextFileAtomic($zonesConfPath, $oldZonesConf, $oldZonesConfPerms)
+            : (pathState($zonesConfPath) === 'absent' || @unlink($zonesConfPath));   // E99
+        $restored = $restored && syncDirectory(dirname($zonesConfPath));
+        if (!$restored) {
+            error_log('[zone_cleanup] ROLLBACK FEHLGESCHLAGEN: zones.conf konnte nach fehlendem Herkunftsnachweis nicht wiederhergestellt werden');
+            $releaseLock();
+            sendJsonResponse(500, [
+                'status' => 'error',
+                'message' => 'Herkunft der Verwaisten nicht nachgewiesen und Wiederherstellung der zones.conf fehlgeschlagen – manuelle Prüfung der BIND-Konfiguration erforderlich. Keine Orphans entfernt, kein Reload.',
+                'rollback' => 'failed',
+                'code' => 'orphan_unresolved',
+                'effect' => 'unknown'
+            ]);
+        }
+        $respondRetained();
+    }
 }
 
 // === D: erst jetzt pro Orphan zuerst die exakt gepaarte db.<zone>, danach die verwaiste .conf entfernen ===

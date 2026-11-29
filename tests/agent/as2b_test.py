@@ -16,10 +16,11 @@
 #   E  E128: Zonennamen mit Großbuchstaben, abschließendem Punkt, beidem und Reverse mit Großbuchstaben – zone_sync
 #      (Erst- und Folgeveröffentlichung, enforce und observe), conf_sync verified, zone_verify verified, Cleanup aufgelöst;
 #      abweichende Schreibweise und x.test/x.test. weiter fail-closed; unzulässiger Name weiter 400; Review (E159): Cleanup
-#      behält nicht eindeutig zugeordnete bzw. nicht eingebundene Verwaiste vollständig (.conf, db.<base>, Include)
+#      behält nicht eindeutig zugeordnete bzw. nicht eingebundene Verwaiste vollständig (.conf, db.<base>, Include);
+#      Nachreview: Include ohne Herkunftsnachweis (E15), keine Neueinbindung (E16), Pfade mit „..“/„.“ (E17)
 #   B  Zeitbudget: Eintrittsschwelle des Vorabnachweises knapp unter/über 20 s, größter Verbrauch, späte Sperre, Sperre
 #      während der Nachverifikation gehalten, jeder Aufruf < 25 s
-#   M  Mutationsproben MV01–MV28 (Live-Szenario und reine Tests gegen die mutierte Kopie)
+#   M  Mutationsproben MV01–MV33 (Live-Szenario und reine Tests gegen die mutierte Kopie)
 #   Z  Rückbau
 #
 # Aufruf (root): as2b_test.py --src <Checkout> --out <Ergebnisverzeichnis> [--groups VNREBM]
@@ -29,6 +30,7 @@ import base64
 import fcntl
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -140,6 +142,16 @@ def cs_other_spelling(a, name, other, serial):
     put_managed_raw(other, zone_text(name.rstrip('.').lower(), serial))
     text = f'zone "{name}" {{\n    type master;\n    file "{ZONES}/db.{other}";\n    \n}};'
     return a.cs(name, text=text)
+
+
+def includes():
+    """Include-Liste der aktuellen zones.conf in Reihenfolge."""
+    return re.findall(r'^include "([^"]+)";$', open(ZONESCONF).read(), re.M)
+
+
+def bind_directory():
+    """Option directory der installierten BIND-Konfiguration (für relative file-Pfade)."""
+    return re.search(r'directory "([^"]+)"', sh(['named-checkconf', '-p']).stdout).group(1)
 
 
 def norm(name):
@@ -289,6 +301,79 @@ def group_e(a, state):
           z14.get('conf') == 'removed' and z14.get('file') == 'removed' and not os.path.exists(f'{CONFDIR}/{s14}.conf') and not os.path.exists(managed(s14))
           and zr(r).get(u, {}).get('conf') == 'kept' and j(r, 'code') == 'cleanup_incomplete' and j(r, 'effect') == 'partial',
           json.dumps([r['status'], j(r, 'code'), zr(r)]))
+    # Nachreview E159, Punkt 1: foo.conf eingebunden, aber ohne Zonenanweisung; eine fremde Anweisung definiert foo mit
+    # db.foo. Der Vorabnachweis findet genau diese Anweisung – erst der Herkunftsnachweis an der effektiven Konfiguration
+    # zeigt, dass sie nicht aus foo.conf stammt
+    f15 = 'e15org.as2b-solo.test'
+    put_managed_raw(f15, zone_text(f15, 1))
+    a.cs(f15, text='// ohne Zonenanweisung (Nachreview E159)\n')
+    write_inc([inc_zone(f15, managed(f15))])
+    rndc_reload()
+    wait_serial(f15, 1)
+    before = (sha(ZONESCONF), sha(managed(f15)), sha(f'{CONFDIR}/{f15}.conf'))
+    inc_before = includes()
+    r = a.cl(keep_list(state, [f15, u]))
+    z15 = zr(r).get(f15, {})
+    check(G, 'E15 Include ohne Herkunft (foo.conf ohne Anweisung, fremde Anweisung nutzt db.foo) ⇒ nichts entfernt, zones.conf wiederhergestellt',
+          r['status'] == 409 and j(r, 'code') == 'orphan_unresolved' and z15.get('served_reason') == 'orphan_origin_unproven'
+          and z15.get('conf') == 'kept' and z15.get('file') == 'kept' and (sha(ZONESCONF), sha(managed(f15)), sha(f'{CONFDIR}/{f15}.conf')) == before
+          and f'{CONFDIR}/{f15}.conf' in inc_before and dig(f15)['serial'] == 1, json.dumps([r['status'], j(r, 'code'), zr(r)]))
+    # Rückbau: Include von f15.conf entfernen (conf_sync würde wegen der fehlenden Datei korrekt mit listing_incomplete
+    # abbrechen), dann Dateien löschen
+    write_inc([])
+    keep_inc = [p for p in includes() if p != f'{CONFDIR}/{f15}.conf']
+    with open(ZONESCONF, 'w') as fh:
+        fh.write(''.join(f'include "{p}";\n' for p in keep_inc))
+    os.unlink(f'{CONFDIR}/{f15}.conf')
+    os.unlink(managed(f15))
+    rndc_reload()
+    # Nachreview E159, Punkt 2: gemischt – eine Verwaiste entfernbar, eine nicht eingebunden und fremd referenziert
+    ok16 = 'e16ok.as2b-solo.test'
+    zsn(a, ok16, 1)
+    a.cs(ok16)
+    wait_serial(ok16, 1)
+    f16 = 'e16frm.as2b-solo.test'
+    put_managed_raw(f16, zone_text(f16, 1))
+    with open(f'{CONFDIR}/{f16}.conf', 'w') as fh:
+        fh.write(conf_text(f16))
+    shutil.chown(f'{CONFDIR}/{f16}.conf', 'www-data', 'www-data')
+    write_inc([inc_zone(f16, managed(f16))])
+    rndc_reload()
+    wait_serial(f16, 1)
+    inc_before = includes()
+    f16_before = sha(managed(f16))
+    r = a.cl(keep_list(state, [ok16, f16, u]))
+    res = zr(r)
+    inc_after = includes()
+    check(G, 'E16 gemischt: entfernbare entfernt, nicht eingebundene fremd referenzierte behalten; Include-Liste = bisherige ohne den entfernten, nichts neu eingebunden',
+          r['status'] == 500 and j(r, 'code') == 'cleanup_incomplete' and j(r, 'effect') == 'partial'
+          and res.get(ok16, {}).get('conf') == 'removed' and res.get(f16, {}).get('conf') == 'kept' and res[f16].get('served_reason') == 'orphan_not_included'
+          and inc_after == [p for p in inc_before if p != f'{CONFDIR}/{ok16}.conf'] and f'{CONFDIR}/{f16}.conf' not in inc_after
+          and sha(managed(f16)) == f16_before and dig(f16)['serial'] == 1, json.dumps([r['status'], j(r, 'code'), res, inc_before, inc_after]))
+    write_inc([])
+    rndc_reload()
+    # Nachreview E159, Punkt 3: fremde Anweisungen referenzieren db.<base> über Pfade mit „..“ (relativ zu directory) bzw.
+    # „/./“; BIND akzeptiert und lädt beide (nachgewiesen über die ausgelieferte Serial)
+    r17a, r17b = 'e17rel.as2b-solo.test', 'e17dot.as2b-solo.test'
+    rel = os.path.relpath(managed(r17a), bind_directory())
+    for n17 in (r17a, r17b):
+        put_managed_raw(n17, zone_text(n17, 1))
+        with open(f'{CONFDIR}/{n17}.conf', 'w') as fh:
+            fh.write(conf_text(n17))
+        shutil.chown(f'{CONFDIR}/{n17}.conf', 'www-data', 'www-data')
+    write_inc([inc_zone(r17a, rel), inc_zone(r17b, f'{ZONES}/./db.{r17b}')])
+    rndc_reload()
+    loaded = wait_serial(r17a, 1) and wait_serial(r17b, 1)
+    before = (sha(ZONESCONF), sha(managed(r17a)), sha(managed(r17b)))
+    r = a.cl(keep_list(state, [r17a, r17b, u]))
+    res = zr(r)
+    check(G, 'E17 file-Pfade mit „..“ bzw. „/./“ (von BIND geladen) ⇒ Referenzlage unbestimmt ⇒ nichts entfernt (config_refs_unresolved)',
+          loaded and '..' in rel and r['status'] == 409 and j(r, 'code') == 'orphan_unresolved'
+          and all(res.get(x, {}).get('served_reason') == 'config_refs_unresolved' and res[x].get('conf') == 'kept' for x in (r17a, r17b))
+          and (sha(ZONESCONF), sha(managed(r17a)), sha(managed(r17b))) == before and dig(r17a)['serial'] == 1 and dig(r17b)['serial'] == 1,
+          json.dumps([loaded, rel, r['status'], j(r, 'code'), res]))
+    write_inc([])
+    rndc_reload()
     # Konfiguration nicht eindeutig: Zonenanweisung einer anderen Klasse verweist auf dieselbe verwaltete Datei
     x13 = 'e13amb.as2b-solo.test'
     zsn(a, x13, 1)
@@ -645,6 +730,15 @@ MUTATIONS = [
      "        foreach ($z[1] === 'IN' ? ($z[2]['file'] ?? []) : [] as $f) {", None, 'E'),
     ('MV28 mehrere abschließende Punkte als Pfadidentität (Review Punkt 4)', DS, "        && !str_ends_with($x, '..') && dnsNormName($x) === $zone;",
      "        && dnsNormName($x) === $zone;", None, 'E'),
+    ('MV30 kein Herkunftsnachweis nach dem Entfernen der Includes (Nachreview E159)', CL,
+     "    $failing = agentRemovalProof($config, $verifyNames['pre'] ?? ['zones' => [], 'directory' => null], $candidates);",
+     "    $failing = [];", 'mv_e159_origin', None),
+    ('MV31 nicht auflösbare file-Pfade als vollständig (Nachreview E159)', DV, "            if ($resolved === null) {\n                $complete = false;",
+     "            if ($resolved === null) {\n                $complete = true;", 'mv_e159_dotdot', 'E'),
+    ('MV32 zones.conf aus den behaltenen .conf statt aus der bisherigen Include-Liste (Nachreview E159)', CL,
+     "    foreach ($as2 ? $oldIncludes : $keepPaths as $path) {", "    foreach ($keepPaths as $path) {", 'mv_e159_mixed', None),
+    ('MV33 Vergleich der Zonenmenge im Herkunftsnachweis entfernt (Nachreview E159)', DV,
+     "    return $diff === $expected ? [] : $all('config_change_unexpected');", "    return [];", None, 'E'),
     ('MV24 verwaltete Kontrollzone in anderer Schreibweise nicht erkannt (E157)', DS,
      "\n        || dnsIsManagedPathOf($config, $file, $zone) || dnsManagedConfOf($config, $zone)) {", ") {", None, 'E'),
     ('MV01 verified ohne K = ja', DV, [
@@ -733,6 +827,41 @@ def mut_scenarios(a, state, name):
         hold_lock_for(4.5)
         r = a.cl(keep_list(state, [n]))
         check(G, 'e159_budget', r['status'] == 409 and os.path.exists(f'{CONFDIR}/{n}.conf') and os.path.exists(managed(n)), json.dumps([r['status'], zr(r), v(r)]))
+    elif name == 'mv_e159_origin':
+        n = 'mo.as2b-solo.test'
+        put_managed_raw(n, zone_text(n, 1))
+        a.cs(n, text='// ohne Zonenanweisung\n')
+        write_inc([inc_zone(n, managed(n))])
+        rndc_reload()
+        try:
+            r = a.cl(keep_list(state, [n]))
+        finally:
+            write_inc([])
+            rndc_reload()
+        check(G, 'e159_origin', r['status'] == 409 and os.path.exists(managed(n)), json.dumps([r['status'], zr(r)]))
+    elif name == 'mv_e159_dotdot':
+        n = 'md2.as2b-solo.test'
+        put_managed_raw(n, zone_text(n, 1))
+        with open(f'{CONFDIR}/{n}.conf', 'w') as fh:
+            fh.write(conf_text(n))
+        shutil.chown(f'{CONFDIR}/{n}.conf', 'www-data', 'www-data')
+        write_inc([inc_zone(n, os.path.relpath(managed(n), bind_directory()))])
+        rndc_reload()
+        try:
+            r = a.cl(keep_list(state, [n]))
+        finally:
+            write_inc([])
+            rndc_reload()
+        check(G, 'e159_dotdot', r['status'] == 409 and os.path.exists(managed(n)), json.dumps([r['status'], zr(r)]))
+    elif name == 'mv_e159_mixed':
+        ok = 'mx1.as2b-solo.test'
+        zsn(a, ok, 1)
+        a.cs(ok)
+        keep = 'Mx2.as2b-solo.test'
+        cs_other_spelling(a, keep, 'MX2.as2b-solo.test', 1)
+        inc_before = includes()
+        r = a.cl(keep_list(state, [ok, keep]))
+        check(G, 'e159_mixed', includes() == [p for p in inc_before if p != f'{CONFDIR}/{ok}.conf'], json.dumps([inc_before, includes(), zr(r)]))
     elif name == 'mv_e159_inc':
         n = 'mi.as2b-solo.test'
         put_managed_raw(n, zone_text(n, 1))
