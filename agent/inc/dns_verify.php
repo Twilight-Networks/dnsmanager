@@ -251,6 +251,7 @@ function verifyOrphanTarget(array $config, string $base): string {
  *
  * Nachreview E159: Ein file-Pfad, den dnsResolveConfPath() nicht eindeutig auflöst (relative Pfade mit „.“ bzw. „..“,
  * „//“, relativ ohne directory – BIND selbst akzeptiert solche Pfade), kann auf $target verweisen: complete = false.
+ * Nachreview E162: ebenso ein nicht auflösbarer journal-Pfad.
  * Eine unvollständige Ermittlung ist nie „keine Referenz“.
  *
  * @return array{names: list<string>, complete: bool}
@@ -266,6 +267,13 @@ function verifyTargetRefs(array $proof, string $target): array {
             } elseif ($resolved === $target) {
                 $stmts[] = $z[0];
                 break;
+            }
+        }
+        // Nachreview E162: auch journal-Pfade müssen eindeutig auflösbar sein (fail-closed; die Namenszuordnung nach
+        // E156 bleibt bei file)
+        foreach ($z[2]['journal'] ?? [] as $f) {
+            if (dnsResolveConfPath((string)$f, $proof['directory']) === null) {
+                $complete = false;
             }
         }
     }

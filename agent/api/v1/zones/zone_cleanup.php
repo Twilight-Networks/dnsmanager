@@ -535,6 +535,7 @@ foreach ($orphanConfFiles as $base => $confFile) {
             'db_unlink' => 'Verwaiste Zonendatei konnte nicht entfernt werden: ' . basename($zoneFile),
             'db_foreign' => 'Verwaiste Zonendatei nach dem Nachweis verändert, behalten: ' . basename($zoneFile),
             'conf_unlink' => 'Verwaiste Konfigurationsdatei konnte nicht entfernt werden: ' . basename($confFile),
+            'not_durable' => "Festschreibpunkt nicht dauerhaft bestätigt, nichts entfernt: $base",
             default => "Verwaiste Zone nicht eindeutig abschließbar, behalten: $base",
         };
         if ($msg !== null) {

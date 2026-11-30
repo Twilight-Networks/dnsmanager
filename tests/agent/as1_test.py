@@ -1004,6 +1004,20 @@ def group_r(box, flakey):
                 if l['rel'] and l['name'] in PERSIST_SYSCALLS:
                     rpts.append({'name': l['name'], 'when': counts[l['name']], 'line': short(box, l)})
             check(G, f'R {mode} {label}: Zustand mit Journal ({len(rpts)} Schritte der Wiederherstellung)', journal and len(rpts) > 0)
+            # Nachreview E160: nach dem Festschreibpunkt bestätigt die Wiederaufnahme zuerst dessen Dauerhaftigkeit
+            # (Verzeichnis-fsync des Bereichs); scheitert er, keine Löschung, Journal und Sicherungen bleiben
+            af = next((q for q in rpts if q['name'] == 'fsync' and q['line'].startswith('fsync(') and f'/zones/{AREA}>' in q['line']), None)
+            if want == 'new':
+                make_state()
+                r1 = recover(box, strace={'out': os.path.join(OUT, 'rec_eio.txt'), 'inject': f"inject=fsync:error=EIO:when={af['when']}"}) if af else {}
+                kept = (os.path.exists(os.path.join(box.zones, 'db.b.as1.test')) and os.path.exists(os.path.join(box.confdir, 'b.as1.test.conf'))
+                        and os.path.exists(os.path.join(area_path(box), 'journal')))
+                r2 = recover(box)
+                t_old = box.tree()
+                check(G, f'R {mode} {label}: Verzeichnis-fsync des Journals scheitert bei der Wiederaufnahme ⇒ keine Löschung, danach Abschluss',
+                      af is not None and r1.get('state') == 'failed' and kept and r2.get('state') == 'recovered'
+                      and not os.path.exists(os.path.join(box.zones, 'db.b.as1.test')) and not os.path.lexists(area_path(box)),
+                      f"{af and af['line'][:80]} {r1} kept={kept} {r2}")
             for q in rpts:
                 t_old = make_state()
                 recover(box, strace={'out': os.path.join(OUT, 'rec_kill.txt'), 'inject': f"inject={q['name']}:signal=SIGKILL:when={q['when']}"})
@@ -1409,6 +1423,8 @@ MUTATIONS = [
      "    $commit = 'ok';", 'C', 'zone_cleanup'),
     ('M32 Festschreibpunkt ohne Verzeichnis-fsync der zones.conf (Review E160)', 'inc/cleanup_recovery.php',
      "    $dirs = [dirname($zonesConfPath) => true];", "    $dirs = [];", 'S', 'zone_cleanup'),
+    ('M33 Wiederaufnahme ohne dauerhafte Bestätigung des Festschreibpunkts (Nachreview E160)', 'inc/cleanup_recovery.php',
+     "    if (!syncDirectories(array_keys($durDirs))) {", "    if (false) {", 'R', 'zone_cleanup'),
     ('M31 Rückführung ohne bisherige zones.conf (E163)', 'inc/cleanup_recovery.php', "    if ($ok && $zcAction === 'restore') {", "    if (false) {", 'R', 'zone_cleanup'),
     ('M15 off liest H', 'inc/fence.php', "    if ($mode === 'off') {\n        return ['allow' => true, 'http' => 200, 'body' => null];\n    }\n\n    $e = fenceEvaluate", "    $e = fenceEvaluate", 'G'),
 ]

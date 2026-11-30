@@ -24,7 +24,7 @@
 #      relativer file-Pfad (E29), Symlink am Kandidatenpfad (E30)
 #   B  Zeitbudget: Eintrittsschwelle des Vorabnachweises knapp unter/über 20 s, größter Verbrauch, späte Sperre, Sperre
 #      während der Nachverifikation gehalten, jeder Aufruf < 25 s
-#   M  Mutationsproben MV01–MV40 (Live-Szenario und reine Tests gegen die mutierte Kopie)
+#   M  Mutationsproben MV01–MV41 (Live-Szenario und reine Tests gegen die mutierte Kopie)
 #   Z  Rückbau
 #
 # Aufruf (root): as2b_test.py --src <Checkout> --out <Ergebnisverzeichnis> [--groups VNREBM]
@@ -1007,6 +1007,8 @@ MUTATIONS = [
      'json_encode($meta, JSON_UNESCAPED_SLASHES)', None, 'RECOVERY'),
     ('MV39 Symlink-Prüfung nur am aufgelösten Pfad (Review E162)', RC,
      "        $so = @lstat($orig);", "        $so = @lstat($path);", 'mv_e162_link', 'RECOVERY'),
+    ('MV41 nicht auflösbare journal-Pfade als vollständig (Nachreview E162)', DV,
+     "        foreach ($z[2]['journal'] ?? [] as $f) {", "        foreach ([] as $f) {", None, 'E'),
     ('MV40 relative file-Pfade nicht in der Identitätsprüfung (Review E162)', DV,
      "                if ($r !== null && !in_array($r, $paths, true)) {", "                if (false) {", None, 'E'),
     # E128 (E154–E157)

@@ -520,8 +520,9 @@ function cleanupCommittedPlan(array $journal): array {
  * der Zonendatei, wird die Original-.conf als Merker zurückgeschrieben, E99). Nicht festgeschriebene Kandidaten erhalten
  * ihr Original. Danach Bereich entfernen. Wird zone_cleanup und agentCleanupRecover gemeinsam verwendet.
  *
- * @return array{zones: array<string, array{conf: string, file: string, error: ?string}>, pending: bool}
- *         error: db_unverifiable | db_unlink | db_foreign | conf_unlink | conflict; pending: Journal bleibt bestehen
+ * @return array{zones: array<string, array{conf: string, file: string, error: ?string}>, pending: bool, durable: bool}
+ *         error: db_unverifiable | db_unlink | db_foreign | conf_unlink | conflict | not_durable; pending: Journal bleibt
+ *         bestehen; durable false: Festschreibpunkt nicht dauerhaft bestätigt, nichts verändert
  */
 function cleanupApplyCommitted(array $config, array $journal): array {
     $area = cleanupAreaPath($config);
@@ -532,6 +533,24 @@ function cleanupApplyCommitted(array $config, array $journal): array {
     $zones = [];
     $pending = false;
     $dirs = [$zoneDir => true];
+    // Nachreview E160: Festschreibpunkt vor jeder Löschung dauerhaft bestätigen – auch bei Wiederaufnahme, wenn der
+    // Verzeichnis-fsync nach dem Schreiben des Journals zuvor nicht bestätigt war (cleanupCommit: unknown). Bereich mit
+    // dem Journal sowie die Verzeichnisse der zones.conf und der Kandidaten; scheitert das: keine Löschung, Sicherungen
+    // und Journal bleiben.
+    $durDirs = [$area => true];
+    if (is_string($journal['zonesconf']['path'] ?? null)) {
+        $durDirs[dirname($journal['zonesconf']['path'])] = true;
+    }
+    foreach ($journal['cands'] as $c) {
+        $durDirs[dirname($c['conf'])] = true;
+    }
+    if (!syncDirectories(array_keys($durDirs))) {
+        cleanupLog("Vorgang $op: Festschreibpunkt nicht dauerhaft bestätigt, keine Löschung");
+        foreach ($journal['commit'] ?? [] as $base) {
+            $zones[(string)$base] = ['conf' => 'unknown', 'file' => 'unknown', 'error' => 'not_durable'];
+        }
+        return ['zones' => $zones, 'pending' => true, 'durable' => false];
+    }
     if ($p['conflicts'] !== []) {
         // Widersprüchlicher Zustand: keine Löschung, nichts zurückschreiben, Sicherungen und Journal bleiben (E163)
         cleanupLog("Vorgang $op: nicht eindeutig, keine Löschung – " . implode('; ', $p['conflicts']));
@@ -539,7 +558,7 @@ function cleanupApplyCommitted(array $config, array $journal): array {
         foreach ($journal['commit'] ?? [] as $base) {
             $zones[(string)$base] = ['conf' => 'unknown', 'file' => 'unknown', 'error' => 'conflict'];
         }
-        return ['zones' => $zones, 'pending' => true];
+        return ['zones' => $zones, 'pending' => true, 'durable' => true];
     }
     $restore = static function (string $base, array $c) use ($area, $op): bool {
         $b = cleanupReadBackup(cleanupBackupPath($area, $op, cleanupKeyCand($base)), $op, cleanupKeyCand($base));
@@ -609,7 +628,7 @@ function cleanupApplyCommitted(array $config, array $journal): array {
         cleanupLog("Vorgang $op: abgeschlossen, Bereich nicht vollständig entfernt (Abschluss beim nächsten Aufruf)");
     }
 
-    return ['zones' => $zones, 'pending' => $pending];
+    return ['zones' => $zones, 'pending' => $pending, 'durable' => true];
 }
 
 /**
@@ -721,6 +740,9 @@ function agentCleanupRecover(array $config): array {
             @unlink($t);
         }
         $r = cleanupApplyCommitted($config, $j);
+        if (!$r['durable']) {
+            return $failed("Vorgang $op: Festschreibpunkt nicht dauerhaft bestätigt, keine Löschung");
+        }
         if ($r['pending']) {
             return $failed("Vorgang $op: Abschluss unvollständig", true);
         }

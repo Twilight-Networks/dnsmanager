@@ -448,6 +448,17 @@ if (run('E')) {
     $links = [];
     t('E46 E162: relativer file-Pfad nach Auflösung gegen directory per Symlink auf db.<base> ⇒ file_identity_shared; Gegenprobe ⇒ bestätigt',
         $r1 === [] && $r2 === ['foo.test' => 'file_identity_shared'], json_encode([$r1, $r2]));
+    // Nachreview E162: nicht auflösbare journal-Pfade ⇒ Referenzlage unbestimmt (fail-closed)
+    $jn = static fn (string $j): array => $px($opt . $zt('foo.test', "$z/db.foo.test") . $zt('jn.test', "$z/db.jn", "\tjournal \"$j\";\n"));
+    t('E47 verifyTargetRefs: journal-Pfad mit „..“ bzw. „//“ ⇒ unvollständig; absolut bzw. relativ auflösbar ⇒ vollständig',
+        verifyTargetRefs($jn('../x.jnl'), "$z/db.foo.test")['complete'] === false
+        && verifyTargetRefs($jn('sub//x.jnl'), "$z/db.foo.test")['complete'] === false
+        && verifyTargetRefs($jn('/var/x.jnl'), "$z/db.foo.test") === ['names' => ['foo.test'], 'complete' => true]
+        && verifyTargetRefs($jn('sub/x.jnl'), "$z/db.foo.test")['complete'] === true);
+    $postJn = $px($base . $zt('keep.test', "$z/db.keep.test", "\tallow-update {\n\t\tkey \"k1\";\n\t};\n") . $zt('jn.test', "$z/db.jn", "\tjournal \"../x.jnl\";\n"));
+    $preJn = $px($base . $zt('foo.test', "$z/db.foo.test") . $zt('keep.test', "$z/db.keep.test", "\tallow-update {\n\t\tkey \"k1\";\n\t};\n") . $zt('jn.test', "$z/db.jn", "\tjournal \"../x.jnl\";\n"));
+    t('E48 Entfernungsnachweis: nicht auflösbarer journal-Pfad ⇒ config_refs_unresolved',
+        $dec($preJn, $postJn, ['foo.test' => 'foo.test']) === ['foo.test' => 'config_refs_unresolved']);
     t('E45 verifyConfigPaths: absolute Zeichenketten ohne Duplikate (unescaped), relative nicht',
         verifyConfigPaths($px($opt . $zt('a.test', '/x/db.a') . $zt('b.test', 'rel/db.b') . $zt('c.test', '/x/db.a'))['stmts']) === ["$tmp/cache", '/x/db.a']);
     t('E28 verwaist db.x.test.. mit passender Anweisung ⇒ zone_name_unresolved', verifyOrphanNames($cfg, $proofOf(['x.test' => "$z/db.x.test.."]), ['x.test..'])['x.test..']

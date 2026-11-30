@@ -1536,8 +1536,10 @@ unverändert.
   bestätigtem Verzeichnis-fsync: 500 `cleanup_incomplete`, `effect unknown`, nichts gelöscht, Abschluss bzw. Rückführung
   beim nächsten Aufruf) → `db.<base>` und Sentinel entfernen (E99: scheitert das Löschen der Zonendatei bzw. wurde sie
   nach dem Nachweis ersetzt, kehrt die Original-`.conf` als Merker zurück) → Sicherungen, Journal (zuletzt) und Bereich
-  entfernen. Vor jeder Löschung – im Aufruf wie in der Wiederherstellung – muss die `zones.conf` im festgeschriebenen Stand
-  vorliegen; sonst keine Löschung, Sicherungen und Journal bleiben (fail-closed). Sicherungen in getrennten Namensräumen
+  entfernen. Vor jeder Löschung – im Aufruf wie in der Wiederherstellung – wird der Festschreibpunkt erneut dauerhaft
+  bestätigt (Verzeichnis-fsync des Bereichs mit dem Journal sowie der Verzeichnisse von `zones.conf` und Kandidaten; auch
+  bei Wiederaufnahme nach zuvor unbestätigtem fsync) und muss die `zones.conf` im festgeschriebenen Stand vorliegen; sonst
+  keine Löschung, Sicherungen und Journal bleiben (fail-closed). Sicherungen in getrennten Namensräumen
   (`<op>.global.zones.conf.bak`, `<op>.cand.<base>.conf.bak`; eine Verwaiste mit Basisname `zones` kollidiert nicht).
   Modus `off` unverändert.
 - **E161** Vollständiger Vergleich ohne Maskierung: Vorabnachweis (Cleanup) und Entfernungsnachweis laufen mit
@@ -1554,7 +1556,8 @@ unverändert.
   Symlink, ein fremder Eigentümer bzw. eine nicht setzbare Gruppe ⇒ behalten (`file_identity_shared` bzw.
   `orphan_file_unsupported`). Im Nachweis verweist keine Pfadangabe der Konfiguration – absolut oder als relativer
   `file`-/`journal`-Pfad nach Auflösung gegen `directory` – direkt, über einen Symlink (`realpath`) oder als Hardlink
-  (Gerät/Inode) auf `.conf` oder `db.<base>`; unauflösbare relative Pfade wie bisher `config_refs_unresolved`.
+  (Gerät/Inode) auf `.conf` oder `db.<base>`; nicht auflösbare `file`- und `journal`-Pfade machen die Referenzlage
+  unbestimmt (`config_refs_unresolved`, fail-closed).
 - **E163** Wiederherstellung unter der Agent-Sperre am Anfang von `zone_sync`, `conf_sync`, `zone_cleanup` (nach der
   Fencing-Prüfung) und `system/control reload` (mit ext-posix), in allen Modi einschließlich `off` (ohne Bereich nur eine
   Existenzprüfung). Zuerst vollständige Prüfung, Änderung nur bei eindeutig rekonstruierbarem Zustand: vor dem
@@ -1600,12 +1603,12 @@ Hardlink, E24 fremder Eigentümer, E25 gemischt mit Runde 2, E26 Glob über den 
 gleicher Länge, E28 Wiederherstellung am Endpunkt einschließlich `off` und Konflikt, E29 relativer `file`-Pfad über
 Symlink, E30 Symlink am Kandidatenpfad), N08/R06 auf abweichende Schreibweise
 umgestellt, R03/B01/B04 auf E159 (bewusst: kein Löschen ohne eindeutige Zuordnung bzw. ohne Vorabnachweis), Mutationen
-MV09 (angepasst), MV20–MV40; Pure E01–E46; `e160_recovery_test.php` (R01–R30: jeder Zwischenzustand, Idempotenz,
+MV09 (angepasst), MV20–MV41; Pure E01–E48; `e160_recovery_test.php` (R01–R30: jeder Zwischenzustand, Idempotenz,
 erneuter Abbruch, Konflikte, Rechte, Symlink am Kandidatenpfad, Basisname `zones`, zones.conf nicht im festgeschriebenen
 Stand); AS1-Regression (`as2b_as1_regression.sh`): Ersatz von `agentCleanupNames` meldet
 nachgewiesene Namen, damit der Löschpfad geprüft bleibt; Journal, Sentinels, Festschreibpunkt und Wiederherstellung laufen
 in der Sandbox und werden an jedem Abbruchpunkt (Gruppen I, C) und bei einem Abbruch der Wiederherstellung selbst
-(Gruppe R) geprüft, Gruppe S prüft den Verzeichnis-fsync der zones.conf vor dem Festschreibpunkt, Mutationen M30–M32;
+(Gruppe R) geprüft, Gruppe S prüft den Verzeichnis-fsync der zones.conf vor dem Festschreibpunkt, Wiederaufnahme mit scheiterndem Verzeichnis-fsync des Journals ⇒ keine Löschung (Gruppe R), Mutationen M30–M33;
 `tests/ui/zone_name_e158.php` (V1–V5, V1b/V1c Reverse) und Golden-Fall `zone/add_admin_trailing_dot`.
 
 ## 6. Atomare History-Erfassung
@@ -2083,6 +2086,7 @@ Generators für `render_hash`; Entfernung der ungenutzten Tabelle `deployments` 
 
 | Datum | Änderung |
 |---|---|
+| 02.12.2026 | Nachreview E160/E162: Festschreibpunkt vor jeder Löschung auch in der Wiederherstellung dauerhaft bestätigt (sonst keine Löschung); nicht auflösbare journal-Pfade ⇒ Referenzlage unbestimmt |
 | 01.12.2026 | Review E160–E164: Verzeichnis-fsync der endgültigen zones.conf vor dem Festschreibpunkt, Prüfsumme der endgültigen zones.conf im Journal und Prüfung vor jeder Löschung; Symlink-Prüfung am ursprünglichen Kandidatenpfad, relative file-Pfade in der Identitätsprüfung; getrennte Namensräume der Sicherungen |
 | 30.11.2026 | Abschlussreview E159: E160–E164 – Sentinel am ursprünglichen Pfad mit Wiederherstellungsbereich und Journal, Festschreibpunkt, vollständiger Vergleich ohne Maskierung, Dateiidentität, Wiederherstellung in allen Modi, Zuordnung der Sentinel-Fehler; Betriebsgrenze dokumentiert |
 | 29.11.2026 | Nachreview E159: Herkunftsnachweis an der effektiven Konfiguration nach dem Entfernen der Includes (Include allein kein Nachweis, verschachtelte Includes fail-closed), zones.conf aus der bisherigen Include-Liste ohne Neueinbindung, nicht auflösbare file-Pfade ⇒ Referenzlage unbestimmt |
