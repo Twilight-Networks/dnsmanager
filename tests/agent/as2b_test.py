@@ -17,10 +17,13 @@
 #      (Erst- und Folgeveröffentlichung, enforce und observe), conf_sync verified, zone_verify verified, Cleanup aufgelöst;
 #      abweichende Schreibweise und x.test/x.test. weiter fail-closed; unzulässiger Name weiter 400; Review (E159): Cleanup
 #      behält nicht eindeutig zugeordnete bzw. nicht eingebundene Verwaiste vollständig (.conf, db.<base>, Include);
-#      Nachreview: Include ohne Herkunftsnachweis (E15), keine Neueinbindung (E16), Pfade mit „..“/„.“ (E17)
+#      Nachreview: Include ohne Herkunftsnachweis (E15), keine Neueinbindung (E16), Pfade mit „..“/„.“ (E17);
+#      E160–E164: verschachtelter Include (E18), Include außerhalb von zones.conf (E19), Glob (E20), weitere Anweisung
+#      (E21), Symlink (E22), Hardlink (E23), fremder Eigentümer (E24), gemischt mit Runde 2 (E25), Glob über den
+#      Wiederherstellungsbereich (E26), Geheimnis gleicher Länge (E27), Wiederherstellung am Endpunkt (E28)
 #   B  Zeitbudget: Eintrittsschwelle des Vorabnachweises knapp unter/über 20 s, größter Verbrauch, späte Sperre, Sperre
 #      während der Nachverifikation gehalten, jeder Aufruf < 25 s
-#   M  Mutationsproben MV01–MV33 (Live-Szenario und reine Tests gegen die mutierte Kopie)
+#   M  Mutationsproben MV01–MV38 (Live-Szenario und reine Tests gegen die mutierte Kopie)
 #   Z  Rückbau
 #
 # Aufruf (root): as2b_test.py --src <Checkout> --out <Ergebnisverzeichnis> [--groups VNREBM]
@@ -152,6 +155,248 @@ def includes():
 def bind_directory():
     """Option directory der installierten BIND-Konfiguration (für relative file-Pfade)."""
     return re.search(r'directory "([^"]+)"', sh(['named-checkconf', '-p']).stdout).group(1)
+
+
+AREA = f'{ZONES}/.dnsmanager-recovery'   # E160: Wiederherstellungsbereich
+
+
+def checkconf_ok():
+    return sh(['named-checkconf'], check_rc=False).returncode == 0
+
+
+def put_orphan(name, text=None, db=True, owner=True):
+    """Verwaiste .conf ohne den Agenten (nicht in zones.conf) und ggf. db.<name>; Eigentümer www-data bzw. root."""
+    if db:
+        put_managed_raw(name, zone_text(name, 1))
+    p = f'{CONFDIR}/{name}.conf'
+    with open(p, 'w') as fh:
+        fh.write(conf_text(name) if text is None else text)
+    os.chmod(p, 0o644)
+    if owner:
+        shutil.chown(p, 'www-data', 'www-data')
+    return p
+
+
+def drop(*names):
+    for n in names:
+        for p in (f'{CONFDIR}/{n}.conf', managed(n)):
+            if os.path.lexists(p):
+                os.unlink(p)
+
+
+def crash_state(a, kind, bases=()):
+    """E160: Zustand eines abgebrochenen Cleanups mit den Funktionen des Agent-Baums herstellen (als www-data)."""
+    php = os.path.join(A.SRC, 'tests', 'agent', 'e160_crash_state.php')
+    return sh(['setpriv', '--reuid=www-data', '--regid=www-data', '--init-groups', 'php', php, a.root, a.cfg, kind] + list(bases), check_rc=False)
+
+
+def recover_as_agent(agent_root, cfg):
+    php = os.path.join(A.SRC, 'tests', 'agent', 'e160_recover_cli.php')
+    return sh(['setpriv', '--reuid=www-data', '--regid=www-data', '--init-groups', 'php', php, agent_root, cfg], check_rc=False)
+
+
+def unchanged_since(t0):
+    return A.tree_sums() == t0 and not os.path.lexists(AREA) and checkconf_ok()
+
+
+def secret_checkconf(keyfile, sec1, sec2):
+    """named-checkconf, das beim zweiten Aufruf mit -p (Entfernungsnachweis) das Geheimnis eines Schlüssels durch ein
+    gleich langes ersetzt (Änderung, die named-checkconf -x nicht zeigt)."""
+    cnt = os.path.join(A.WORK, 'e27.count')
+    if os.path.exists(cnt):
+        os.unlink(cnt)
+    p = os.path.join(A.WORK, 'as2b-e27-cc')
+    with open(p, 'w') as f:
+        f.write(f'#!/bin/sh\nif [ "$1" = "-p" ]; then n=$(cat {cnt} 2>/dev/null || echo 0); n=$((n+1)); echo $n > {cnt}; '
+                f'if [ $n -eq 2 ]; then printf \'key "e27k" {{ algorithm hmac-sha256; secret "{sec2}"; }};\\n\' > {keyfile}; fi; fi\n'
+                'exec /usr/bin/named-checkconf "$@"\n')
+    os.chmod(p, 0o755)
+    os.chmod(A.WORK, 0o777)   # Zähler für www-data (Test-Arbeitsverzeichnis)
+    return p
+
+
+def group_e160(a, state, u):
+    """E160–E164 (Abschlussreview E159): Entfernungsnachweis am nachgestellten Endzustand gegen das installierte BIND."""
+    G = 'E'
+    a.config('enforce')
+    # E18: verschachtelter Include zones.conf → e18keep.conf → verwaiste .conf ohne Zone bzw. mit fremder Zonenanweisung
+    k18, o18a, o18b = 'e18keep.as2b-solo.test', 'e18acl.as2b-solo.test', 'e18frm.as2b-solo.test'
+    p25 = 'e25ok.as2b-solo.test'   # für E25 vorab (conf_sync bindet später alle .conf ein)
+    for n in (k18, p25):
+        zsn(a, n, 1)
+        a.cs(n)
+        wait_serial(n, 1)
+    pa = put_orphan(o18a, text='acl "e18acl" { 192.0.2.18; };\n')
+    zf = put_incfile('e18z.as2b-solo.test', 1)
+    pb = put_orphan(o18b, text=inc_zone('e18z.as2b-solo.test', zf) + '\n')
+    kp = f'{CONFDIR}/{k18}.conf'
+    keep_text = open(kp).read()
+    with open(kp, 'a') as fh:
+        fh.write(f'\ninclude "{pa}";\ninclude "{pb}";\n')
+    rndc_reload()
+    t0 = A.tree_sums()
+    r = a.cl(keep_list(state, [o18a, o18b, u]))
+    res = zr(r)
+    check(G, 'E18 verschachtelter Include (zones.conf → .conf → verwaiste .conf ohne Zone bzw. mit fremder Zone) ⇒ beide orphan_still_included, nichts verändert, gültig',
+          r['status'] == 409 and j(r, 'code') == 'orphan_unresolved' and j(r, 'effect') == 'none'
+          and all(res.get(x, {}).get('served_reason') == 'orphan_still_included' and res[x].get('conf') == 'kept' for x in (o18a, o18b))
+          and unchanged_since(t0), json.dumps([r['status'], j(r, 'code'), res]))
+    # E25: gemischt – verschachtelt eingebundene Verwaiste behalten (E164 zugeordnet), die andere in Runde 2 entfernt
+    inc_before = includes()
+    r = a.cl(keep_list(state, [o18a, p25, u]))
+    res = zr(r)
+    check(G, 'E25 gemischt: verschachtelt eingebundene Verwaiste behalten (orphan_still_included), andere in Runde 2 entfernt, Include-Liste ohne den entfernten',
+          r['status'] == 500 and j(r, 'code') == 'cleanup_incomplete' and j(r, 'effect') == 'partial'
+          and res.get(o18a, {}).get('served_reason') == 'orphan_still_included' and os.path.exists(pa)
+          and res.get(p25, {}).get('conf') == 'removed' and res[p25].get('served') == 'absent' and not os.path.exists(managed(p25))
+          and includes() == [x for x in inc_before if x != f'{CONFDIR}/{p25}.conf'] and not os.path.lexists(AREA) and checkconf_ok(),
+          json.dumps([r['status'], j(r, 'code'), j(r, 'effect'), res]))
+    with open(kp, 'w') as fh:
+        fh.write(keep_text)
+    drop(o18a, o18b)
+    rndc_reload()
+    # E19: Include außerhalb von zones.conf (named.conf.local → Testdatei → verwaiste .conf)
+    o19 = 'e19loc.as2b-solo.test'
+    p19 = put_orphan(o19, text='acl "e19acl" { 192.0.2.19; };\n')
+    write_inc([f'include "{p19}";'])
+    rndc_reload()
+    t0 = A.tree_sums()
+    r = a.cl(keep_list(state, [o19, u]))
+    check(G, 'E19 Include außerhalb von zones.conf ⇒ orphan_still_included, nichts verändert',
+          r['status'] == 409 and zr(r).get(o19, {}).get('served_reason') == 'orphan_still_included' and unchanged_since(t0), json.dumps([r['status'], zr(r)]))
+    write_inc([])
+    drop(o19)
+    # E20: Glob-Include erfasst die verwaiste .conf
+    o20 = 'e20glob.as2b-solo.test'
+    put_orphan(o20, text='acl "e20acl" { 192.0.2.20; };\n')
+    write_inc([f'include "{CONFDIR}/e20g*.conf";'])
+    rndc_reload()
+    t0 = A.tree_sums()
+    r = a.cl(keep_list(state, [o20, u]))
+    check(G, 'E20 Glob-Include erfasst die verwaiste .conf ⇒ orphan_still_included (Pfad und Trefferbedingung bleiben während der Prüfung), nichts verändert',
+          r['status'] == 409 and zr(r).get(o20, {}).get('served_reason') == 'orphan_still_included' and unchanged_since(t0), json.dumps([r['status'], zr(r)]))
+    write_inc([])
+    drop(o20)
+    rndc_reload()
+    # E21: eingebundene Verwaiste mit weiterer Anweisung (acl) – Entfernen änderte mehr als die Zone
+    o21 = 'e21acl.as2b-solo.test'
+    zsn(a, o21, 1)
+    a.cs(o21, text=conf_text(o21) + '\nacl "e21acl" { 192.0.2.21; };\n')
+    wait_serial(o21, 1)
+    t0 = A.tree_sums()
+    r = a.cl(keep_list(state, [o21, u]))
+    check(G, 'E21 eingebundene Verwaiste mit weiterer Anweisung ⇒ config_change_unexpected (E161), nichts verändert, weiter ausgeliefert',
+          r['status'] == 409 and zr(r).get(o21, {}).get('served_reason') == 'config_change_unexpected' and unchanged_since(t0)
+          and dig(o21)['serial'] == 1, json.dumps([r['status'], zr(r)]))
+    a.cs(o21)
+    # E22: fremde Zone nutzt db.<base> über einen Symlink
+    o22 = 'e22sym.as2b-solo.test'
+    zsn(a, o22, 1)
+    a.cs(o22)
+    wait_serial(o22, 1)
+    os.makedirs(A.INCDIR, exist_ok=True)
+    os.chmod(A.INCDIR, 0o755)
+    ln = f'{A.INCDIR}/db.e22link'
+    os.symlink(managed(o22), ln)
+    write_inc([inc_zone('e22ln.as2b-solo.test', ln)])
+    rndc_reload()
+    t0 = A.tree_sums()
+    r = a.cl(keep_list(state, [o22, u]))
+    check(G, 'E22 fremde Zone nutzt db.<base> über einen Symlink ⇒ file_identity_shared (E162), nichts verändert',
+          r['status'] == 409 and zr(r).get(o22, {}).get('served_reason') == 'file_identity_shared' and unchanged_since(t0), json.dumps([r['status'], zr(r)]))
+    write_inc([])
+    os.unlink(ln)
+    rndc_reload()
+    # E23: Hardlink auf db.<base>
+    o23 = 'e23hard.as2b-solo.test'
+    zsn(a, o23, 1)
+    a.cs(o23)
+    wait_serial(o23, 1)
+    hl = f'{A.INCDIR}/db.e23hard'
+    os.link(managed(o23), hl)
+    t0 = A.tree_sums()
+    r = a.cl(keep_list(state, [o23, u]))
+    check(G, 'E23 Hardlink auf db.<base> ⇒ file_identity_shared (E162), nichts verändert',
+          r['status'] == 409 and zr(r).get(o23, {}).get('served_reason') == 'file_identity_shared' and unchanged_since(t0), json.dumps([r['status'], zr(r)]))
+    os.unlink(hl)
+    # E24: fremder Eigentümer (root) – exakte Wiederherstellung nicht möglich
+    o24 = 'e24root.as2b-solo.test'
+    put_orphan(o24, owner=False)
+    t0 = A.tree_sums()
+    r = a.cl(keep_list(state, [o24, u]))
+    check(G, 'E24 verwaiste .conf eines fremden Eigentümers ⇒ orphan_file_unsupported, nichts verändert',
+          r['status'] == 409 and zr(r).get(o24, {}).get('served_reason') == 'orphan_file_unsupported' and unchanged_since(t0), json.dumps([r['status'], zr(r)]))
+    drop(o24)
+    # E26: Glob über den Wiederherstellungsbereich – Sicherungen sind für BIND ungültig
+    dummy = f'{ZONES}/.dnsmanager-e160x'
+    os.makedirs(dummy, mode=0o755, exist_ok=True)
+    open(f'{dummy}/x.conf', 'w').close()
+    write_inc([f'include "{ZONES}/.dnsmanager-*/*";'])
+    rndc_reload()
+    p26 = 'e26area.as2b-solo.test'
+    zsn(a, p26, 1)
+    a.cs(p26)
+    wait_serial(p26, 1)
+    t0 = A.tree_sums()
+    r = a.cl(keep_list(state, [p26, u]))
+    check(G, 'E26 Glob erfasst den Wiederherstellungsbereich ⇒ Sicherungen ungültig ⇒ Prüfung scheitert, nichts entfernt, alles zurückgeführt',
+          r['status'] in (409, 422) and os.path.exists(f'{CONFDIR}/{p26}.conf') and os.path.exists(managed(p26)) and unchanged_since(t0)
+          and dig(p26)['serial'] == 1, json.dumps([r['status'], j(r, 'code'), zr(r)]))
+    write_inc([])
+    shutil.rmtree(dummy)
+    rndc_reload()
+    # E27: Geheimnis gleicher Länge ändert sich zwischen Vorabnachweis und Entfernungsnachweis (für -x unsichtbar)
+    kf = f'{A.INCDIR}/e27key.conf'
+    sec1, sec2 = base64.b64encode(b'A' * 32).decode(), base64.b64encode(b'B' * 32).decode()
+    with open(kf, 'w') as fh:
+        fh.write(f'key "e27k" {{ algorithm hmac-sha256; secret "{sec1}"; }};\n')
+    os.chmod(kf, 0o644)
+    shutil.chown(kf, 'www-data', 'www-data')
+    write_inc([f'include "{kf}";'])
+    rndc_reload()
+    p27 = 'e27sec.as2b-solo.test'
+    zsn(a, p27, 1)
+    a.cs(p27)
+    wait_serial(p27, 1)
+    zc0 = sha(ZONESCONF)
+    a.config('enforce', bind_named_checkconf=secret_checkconf(kf, sec1, sec2))
+    r = a.cl(keep_list(state, [p27, u]))
+    a.config('enforce')
+    check(G, 'E27 Geheimnis gleicher Länge geändert (für named-checkconf -x unsichtbar) ⇒ config_change_unexpected (E161), nichts entfernt',
+          r['status'] == 409 and zr(r).get(p27, {}).get('served_reason') == 'config_change_unexpected' and os.path.exists(managed(p27))
+          and sha(ZONESCONF) == zc0 and not os.path.lexists(AREA) and sec2 in open(kf).read(), json.dumps([r['status'], zr(r)]))
+    write_inc([])
+    os.unlink(kf)
+    rndc_reload()
+    # E28: Wiederherstellung am Anfang eines schreibenden Endpunkts (E163)
+    o28 = 'e28rec.as2b-solo.test'
+    zsn(a, o28, 1)
+    a.cs(o28)
+    wait_serial(o28, 1)
+    t0 = A.tree_sums()
+    cst = crash_state(a, 'prepared', [o28])
+    mid = (cst.returncode == 0, open(f'{CONFDIR}/{o28}.conf').read().startswith('dnsmanager-e160-sentinel'), os.path.exists(f'{AREA}/journal'),
+           f'{CONFDIR}/{o28}.conf' not in includes())
+    a.config('off')
+    r = zsn(a, k18, 2)
+    a.config('enforce')
+    t1 = A.tree_sums()
+    check(G, 'E28a Abbruch vor dem Festschreibpunkt, nächster zone_sync (Modus off) ⇒ Original, Rechte und bisherige zones.conf zurück, Bereich entfernt',
+          all(mid) and r['status'] == 200 and {k: v for k, v in t1.items() if k != managed(k18)} == {k: v for k, v in t0.items() if k != managed(k18)}
+          and not os.path.lexists(AREA) and checkconf_ok() and dig(o28)['serial'] == 1, json.dumps([mid, cst.stderr[-200:], r['status'], j(r, 'code')]))
+    cst = crash_state(a, 'committed', [o28])
+    r = a.cs(k18)
+    check(G, 'E28b Abbruch nach dem Festschreibpunkt, nächster conf_sync (enforce) ⇒ Entfernung abgeschlossen (.conf, db.<base>), Bereich entfernt',
+          cst.returncode == 0 and r['status'] == 200 and not os.path.exists(f'{CONFDIR}/{o28}.conf') and not os.path.exists(managed(o28))
+          and not os.path.lexists(AREA) and checkconf_ok(), json.dumps([cst.stderr[-200:], r['status'], j(r, 'code')]))
+    crash_state(a, 'foreign')
+    t0 = A.tree_sums()
+    r = zsn(a, k18, 3)
+    check(G, 'E28c Bereich nicht eindeutig (fremde Datei) ⇒ 500 cleanup_recovery_failed, effect none, keine Änderung',
+          r['status'] == 500 and j(r, 'code') == 'cleanup_recovery_failed' and j(r, 'effect') == 'none' and A.tree_sums() == t0
+          and dig(k18)['serial'] == 2, json.dumps([r['status'], j(r, 'code'), j(r, 'effect')]))
+    shutil.rmtree(AREA)
+    rndc_reload()
 
 
 def norm(name):
@@ -374,6 +619,7 @@ def group_e(a, state):
           json.dumps([loaded, rel, r['status'], j(r, 'code'), res]))
     write_inc([])
     rndc_reload()
+    group_e160(a, state, u)
     # Konfiguration nicht eindeutig: Zonenanweisung einer anderen Klasse verweist auf dieselbe verwaltete Datei
     x13 = 'e13amb.as2b-solo.test'
     zsn(a, x13, 1)
@@ -709,7 +955,21 @@ DV = 'agent/inc/dns_verify.php'
 DS = 'agent/inc/dns_state.php'
 CS = 'agent/api/v1/zones/conf_sync.php'
 CL = 'agent/api/v1/zones/zone_cleanup.php'
+PROOF = "    $failing = agentRemovalProof($config, $verifyNames['pre'] ?? ['zones' => [], 'directory' => null], $candidates,\n        cleanupIdent($txn, array_keys($candidates)));"
+RC = 'agent/inc/cleanup_recovery.php'
 MUTATIONS = [
+    # E160–E164 (Abschlussreview E159)
+    ('MV34 ohne Sentinel – Entfernung ohne Nachweis am Endzustand (E160)', CL, "    if (!cleanupPlaceSentinels($txn, array_keys($candidates))) {",
+     "    if (false) {", 'mv_e160_nested', None),
+    ('MV35 Vergleich mit maskierten Geheimnissen (E161)', [
+        (DS, [("$unmasked ? [$checkconf, '-p', $conf] : [$checkconf, '-p', '-x', $conf]", "[$checkconf, '-p', '-x', $conf]")]),
+        (DV, [("    $x = agentRunProcess([$checkconf, '-p', $conf], AGENT_CAP_CHECKCONF);", "    $x = agentRunProcess([$checkconf, '-p', '-x', $conf], AGENT_CAP_CHECKCONF);")])],
+     None, None, 'mv_e161_secret', None),
+    ('MV36 ohne Prüfung der Dateiidentität (E162)', DV, "        } elseif (isset($ident[$base]) && verifyIdentityShared($paths, $ident[$base], $fileId)) {",
+     "        } elseif (false) {", 'mv_e162_symlink', 'E'),
+    ('MV37 ohne Wiederherstellung am Anfang des Cleanups (E163)', CL, "agentCleanupRecoverOrFail($config, $as2, $releaseLock);", "", 'mv_e163', None),
+    ('MV38 Sicherung ohne BIND-ungültige Kopfzeile (E160)', RC, 'CLEANUP_BACKUP_HEAD . "\\n" . json_encode($meta, JSON_UNESCAPED_SLASHES)',
+     'json_encode($meta, JSON_UNESCAPED_SLASHES)', None, 'RECOVERY'),
     # E128 (E154–E157)
     ('MV20 K mit dem Pfad aus dem normalisierten Namen (E154/E155)', DS, "    $managed = $managedPath ?? dnsManagedZonePath($config, $zone);",
      "    $managed = dnsManagedZonePath($config, $zone);", 'mv_e128', 'E'),
@@ -723,24 +983,24 @@ MUTATIONS = [
     # MV25/MV26/MV29 prüfen die Vorab-Entscheidung isoliert: die zweite Schutzschicht (Herkunftsnachweis) ist dabei mit
     # abgeschaltet, sonst fängt sie die Schwächung ab (MV30–MV33 prüfen diese Schicht)
     ('MV25 Cleanup löscht trotz nicht eindeutiger Zuordnung (E159)', CL, [("        } elseif ($inc || $refs !== 0) {",
-     "        } elseif (false) {"), ("    $failing = agentRemovalProof($config, $verifyNames['pre'] ?? ['zones' => [], 'directory' => null], $candidates);", "    $failing = [];")], None, 'mv_e159', None),
+     "        } elseif (false) {"), (PROOF, "    $failing = [];")], None, 'mv_e159', None),
     ('MV26 Cleanup löscht nicht eingebundene Verwaiste mit fremder Anweisung (E159)', CL, [("            if (!$inc) {\n                // Anweisung mit db.<base>",
-     "            if (false) {\n                // Anweisung mit db.<base>"), ("    $failing = agentRemovalProof($config, $verifyNames['pre'] ?? ['zones' => [], 'directory' => null], $candidates);", "    $failing = [];")], None, 'mv_e159_inc', None),
+     "            if (false) {\n                // Anweisung mit db.<base>"), (PROOF, "    $failing = [];")], None, 'mv_e159_inc', None),
     ('MV29 fehlender Nachweis wie „nicht referenziert“ (E159)', CL, [("        $refs = $verifyNames['refs'][(string)$base] ?? null;",
-     "        $refs = $verifyNames['refs'][(string)$base] ?? 0;"), ("    $failing = agentRemovalProof($config, $verifyNames['pre'] ?? ['zones' => [], 'directory' => null], $candidates);", "    $failing = [];")], None, 'mv_e159_budget', None),
-    ('MV27 Eindeutigkeit nur über Klasse IN (Review Punkt 2)', DV, "        foreach ($z[2]['file'] ?? [] as $f) {",
-     "        foreach ($z[1] === 'IN' ? ($z[2]['file'] ?? []) : [] as $f) {", None, 'E'),
+     "        $refs = $verifyNames['refs'][(string)$base] ?? 0;"), (PROOF, "    $failing = [];")], None, 'mv_e159_budget', None),
+    ('MV27 Eindeutigkeit nur über Klasse IN (Review Punkt 2)', DV, "        foreach ($z[2]['file'] ?? [] as $f) {\n            $resolved = dnsResolveConfPath",
+     "        foreach ($z[1] === 'IN' ? ($z[2]['file'] ?? []) : [] as $f) {\n            $resolved = dnsResolveConfPath", None, 'E'),
     ('MV28 mehrere abschließende Punkte als Pfadidentität (Review Punkt 4)', DS, "        && !str_ends_with($x, '..') && dnsNormName($x) === $zone;",
      "        && dnsNormName($x) === $zone;", None, 'E'),
     ('MV30 kein Herkunftsnachweis nach dem Entfernen der Includes (Nachreview E159)', CL,
-     "    $failing = agentRemovalProof($config, $verifyNames['pre'] ?? ['zones' => [], 'directory' => null], $candidates);",
+     PROOF,
      "    $failing = [];", 'mv_e159_origin', None),
     ('MV31 nicht auflösbare file-Pfade als vollständig (Nachreview E159)', DV, "            if ($resolved === null) {\n                $complete = false;",
      "            if ($resolved === null) {\n                $complete = true;", 'mv_e159_dotdot', 'E'),
     ('MV32 zones.conf aus den behaltenen .conf statt aus der bisherigen Include-Liste (Nachreview E159)', CL,
      "    foreach ($as2 ? $oldIncludes : $keepPaths as $path) {", "    foreach ($keepPaths as $path) {", 'mv_e159_mixed', None),
-    ('MV33 Vergleich der Zonenmenge im Herkunftsnachweis entfernt (Nachreview E159)', DV,
-     "    return $diff === $expected ? [] : $all('config_change_unexpected');", "    return [];", None, 'E'),
+    ('MV33 Vergleich der effektiven Konfiguration im Entfernungsnachweis entfernt (Nachreview E159, E161)', DV,
+     "    return $expected === $actual ? [] : $all('config_change_unexpected');", "    return [];", None, 'E'),
     ('MV24 verwaltete Kontrollzone in anderer Schreibweise nicht erkannt (E157)', DS,
      "\n        || dnsIsManagedPathOf($config, $file, $zone) || dnsManagedConfOf($config, $zone)) {", ") {", None, 'E'),
     ('MV01 verified ohne K = ja', DV, [
@@ -864,6 +1124,77 @@ def mut_scenarios(a, state, name):
         inc_before = includes()
         r = a.cl(keep_list(state, [ok, keep]))
         check(G, 'e159_mixed', includes() == [p for p in inc_before if p != f'{CONFDIR}/{ok}.conf'], json.dumps([inc_before, includes(), zr(r)]))
+    elif name == 'mv_e160_nested':
+        k, o = 'mnk.as2b-solo.test', 'mno.as2b-solo.test'
+        zsn(a, k, 1)
+        a.cs(k)
+        po = put_orphan(o, text='acl "mnacl" { 192.0.2.30; };\n')
+        kp = f'{CONFDIR}/{k}.conf'
+        keep_text = open(kp).read()
+        with open(kp, 'a') as fh:
+            fh.write(f'\ninclude "{po}";\n')
+        rndc_reload()
+        try:
+            r = a.cl(keep_list(state, [o]))
+        finally:
+            with open(kp, 'w') as fh:
+                fh.write(keep_text)
+            ok = os.path.exists(po)
+            drop(o)
+            rndc_reload()
+        check(G, 'e160_nested', r['status'] == 409 and ok, json.dumps([r['status'], zr(r)]))
+    elif name == 'mv_e161_secret':
+        kf = f'{A.INCDIR}/mskey.conf'
+        os.makedirs(A.INCDIR, exist_ok=True)
+        os.chmod(A.INCDIR, 0o755)
+        sec1, sec2 = base64.b64encode(b'C' * 32).decode(), base64.b64encode(b'D' * 32).decode()
+        with open(kf, 'w') as fh:
+            fh.write(f'key "e27k" {{ algorithm hmac-sha256; secret "{sec1}"; }};\n')
+        shutil.chown(kf, 'www-data', 'www-data')
+        write_inc([f'include "{kf}";'])
+        rndc_reload()
+        n = 'ms.as2b-solo.test'
+        zsn(a, n, 1)
+        a.cs(n)
+        try:
+            a.config('enforce', bind_named_checkconf=secret_checkconf(kf, sec1, sec2))
+            r = a.cl(keep_list(state, [n]))
+        finally:
+            a.config('enforce')
+            write_inc([])
+            os.unlink(kf)
+            rndc_reload()
+        check(G, 'e161_secret', r['status'] == 409 and os.path.exists(managed(n)), json.dumps([r['status'], zr(r)]))
+    elif name == 'mv_e162_symlink':
+        n = 'mln.as2b-solo.test'
+        zsn(a, n, 1)
+        a.cs(n)
+        os.makedirs(A.INCDIR, exist_ok=True)
+        os.chmod(A.INCDIR, 0o755)
+        ln = f'{A.INCDIR}/db.mlink'
+        os.symlink(managed(n), ln)
+        write_inc([inc_zone('mln2.as2b-solo.test', ln)])
+        rndc_reload()
+        try:
+            r = a.cl(keep_list(state, [n]))
+        finally:
+            ok = os.path.exists(managed(n))
+            write_inc([])
+            os.unlink(ln)
+            rndc_reload()
+        check(G, 'e162_symlink', r['status'] == 409 and ok, json.dumps([r['status'], zr(r)]))
+    elif name == 'mv_e163':
+        n = 'mrc.as2b-solo.test'
+        zsn(a, n, 1)
+        a.cs(n)
+        cst = crash_state(a, 'prepared', [n])
+        try:
+            r = a.cl(keep_list(state, [n]))
+        finally:
+            if os.path.lexists(AREA):
+                recover_as_agent(os.path.join(A.SRC, 'agent'), a.cfg)
+        check(G, 'e163', cst.returncode == 0 and r['status'] == 200 and not os.path.exists(f'{CONFDIR}/{n}.conf') and not os.path.lexists(AREA),
+              json.dumps([r['status'], zr(r)]))
     elif name == 'mv_e159_inc':
         n = 'mi.as2b-solo.test'
         put_managed_raw(n, zone_text(n, 1))
@@ -993,19 +1324,29 @@ def group_m(state):
         if os.path.exists(dst):
             shutil.rmtree(dst)
         shutil.copytree(A.SRC, dst, ignore=shutil.ignore_patterns('.git'))
-        p = os.path.join(dst, rel)
-        txt = open(p).read()
-        pairs = old if isinstance(old, list) else [(old, new)]
-        if any(txt.count(o) != 1 for o, _ in pairs):
+        # rel: eine Datei mit einem Paar bzw. Paaren (old als Liste) oder mehrere Dateien [(Datei, Paare), …]
+        targets = rel if isinstance(rel, list) else [(rel, old if isinstance(old, list) else [(old, new)])]
+        bad = False
+        for frel, pairs in targets:
+            p = os.path.join(dst, frel)
+            txt = open(p).read()
+            if any(txt.count(o) != 1 for o, _ in pairs):
+                bad = True
+                break
+            for o, n in pairs:
+                txt = txt.replace(o, n)
+            with open(p, 'w') as f:
+                f.write(txt)
+        if bad:
             check(G, mid, False, 'Mutationsstelle nicht eindeutig')
             continue
-        for o, n in pairs:
-            txt = txt.replace(o, n)
-        with open(p, 'w') as f:
-            f.write(txt)
         before = len([r for r in A.RESULTS if not r[2]])
         killed_by = []
-        if pure:
+        if pure == 'RECOVERY':
+            pr = sh(['php', os.path.join(dst, 'tests', 'agent', 'e160_recovery_test.php'), dst], check_rc=False)
+            if pr.returncode != 0:
+                killed_by.append('e160_recovery:' + ','.join(l.split()[1] for l in pr.stdout.splitlines() if l.startswith('FAIL'))[:120])
+        elif pure:
             pr = sh(['php', os.path.join(dst, 'tests', 'agent', 'as2b_pure_test.php'), dst, pure], check_rc=False)
             if pr.returncode != 0:
                 killed_by.append('rein:' + ','.join(l.split()[1] for l in pr.stdout.splitlines() if l.startswith('FAIL'))[:120])

@@ -26,6 +26,7 @@ require_once __DIR__ . '/../../../inc/bind_utils.php';
 require_once __DIR__ . '/../../../inc/file_utils.php';
 require_once __DIR__ . '/../../../inc/fence.php';
 require_once __DIR__ . '/../../../inc/dns_state.php';
+require_once __DIR__ . '/../../../inc/cleanup_recovery.php';
 require_once __DIR__ . '/../../../inc/response.php';
 
 // === Konfiguration laden und Token prüfen ===
@@ -146,6 +147,13 @@ if (!$fence['allow']) {
     fclose($lockHandle);
     sendJsonResponse($fence['http'], $fence['body']);
 }
+
+// === E163: unterbrochenen Zonen-Cleanup wiederherstellen bzw. abschließen (alle Modi, vor jeder Änderung) ===
+agentCleanupRecoverOrFail($config, $as2, static function () use ($tmpPath, $lockHandle): void {
+    @unlink($tmpPath);
+    flock($lockHandle, LOCK_UN);
+    fclose($lockHandle);
+});
 
 // === AS2a: Vorher-Prüfung nach E103 (Datei, Konfiguration, ausgelieferte Serial; I-A1, E80) ===
 $idempotent = false;

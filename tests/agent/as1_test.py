@@ -52,6 +52,7 @@ SCENARIOS = None      # Einschränkung der Szenarien (Mutationsläufe)
 # kein periodischer Journal-Commit innerhalb eines Falls (commit=300) – dauerhaft ist nur, was fsync festschreibt.
 MOUNT_OPTS = 'noauto_da_alloc,commit=300'
 MODES = ['enforce', 'observe', 'off']   # Modi für I und C (E97: Persistenz- und Integritätssicherung in jedem Modus)
+AREA = '.dnsmanager-recovery'          # E160: Wiederherstellungsbereich des Cleanups (zone_data_dir)
 
 
 def log(msg):
@@ -781,10 +782,47 @@ def step_key(line):
     key = ', '.join(parts)
     key = re.sub(r'(^|, )\d+<', r'\1<', key)
     key = re.sub(r'\.[0-9a-f]{16}\.tmp', '.X.tmp', key)
+    key = re.sub(r'(^|/)[0-9a-f]{32}\.', r'\1OP.', key)   # E160: Vorgangskennung in Namen des Wiederherstellungsbereichs
     return m.group(1) + '(' + key
 
 
+def area_path(box):
+    return os.path.join(box.zones, AREA)
+
+
+def recover(box, strace=None):
+    """E163: Wiederherstellung des Agent-Baums der Box (Testhilfe e160_recover_cli.php, unter der Agent-Sperre)."""
+    cmd = ['php', os.path.join(box.src, 'tests', 'agent', 'e160_recover_cli.php'), box.agent, box.cfgpath]
+    if strace:
+        cmd = ['strace', '-y', '-qq', '-o', strace['out'], '-e', 'trace=' + ','.join(PERSIST_SYSCALLS)] \
+            + (['-e', strace['inject']] if strace.get('inject') else []) + cmd
+    p = sh(cmd, check_rc=False)
+    try:
+        return json.loads(p.stdout.strip().splitlines()[-1])
+    except Exception:  # noqa: BLE001
+        return {'state': 'abgebrochen', 'rc': p.returncode}
+
+
+def settle(box, problems, flagged=None):
+    """E160/E163: Liegt ein Wiederherstellungsbereich vor, wird er wie beim nächsten Aufruf eines schreibenden Endpunkts
+    wiederhergestellt; danach muss er verschwunden und eine zweite Wiederherstellung wirkungslos sein. Mit Journal (also
+    nach einer Änderung) muss die Antwort die Änderung gekennzeichnet haben (flagged)."""
+    if not os.path.lexists(area_path(box)):
+        return
+    journal = os.path.exists(os.path.join(area_path(box), 'journal'))
+    if flagged is not None and journal and not flagged:
+        problems.append('Wiederherstellungsjournal ohne gekennzeichnete Antwort')
+    r1, r2 = recover(box), recover(box)
+    if r1.get('state') not in ('recovered', 'clean') or r2.get('state') != 'clean' or os.path.lexists(area_path(box)):
+        problems.append(f'Wiederherstellung {r1} {r2}')
+
+
 def verify_after(box, name, t_old, r, label, G, post_crash=False, mode='enforce'):
+    js0 = r.get('json') or {}
+    pre_problems = []
+    flagged0 = (js0.get('rollback') == 'failed' or (name == 'zone_cleanup' and 'rndc' in js0)
+                or js0.get('effect') in ('applied', 'partial', 'unknown'))
+    settle(box, pre_problems, None if post_crash else flagged0)
     t_now = box.tree()
     kind = state_kind(box, name, t_old, t_now)
     h = box.high()
@@ -804,8 +842,11 @@ def verify_after(box, name, t_old, r, label, G, post_crash=False, mode='enforce'
             problems.append(f'H={h}')
         if kind == 'new' and h != (DOMAIN, 11):
             problems.append('Änderung ohne dauerhaftes Token')
-    if kind == 'mixed' and not (name == 'zone_cleanup' and h == new_h):
+    # E160: In observe/enforce führt die Wiederherstellung jeden Cleanup-Zwischenzustand auf alt oder neu zurück; nur im
+    # Modus off bleibt der bisherige Zwischenzustand (db entfernt, .conf als Merker) zulässig
+    if kind == 'mixed' and not (name == 'zone_cleanup' and h == new_h and mode == 'off'):
         problems.append('Mischzustand')
+    problems += pre_problems
     if not ok_other:
         problems.append(f'fremde Datei verändert: {bad}')
     zc = t_now.get('zones/zones.conf')
@@ -918,6 +959,71 @@ def group_c(box, flakey):
                         and step_key(last['line'].replace(box.bind, '<B>')) == step_key(p['line'])):
                     problems.append(f"Abbruch nicht am erwarteten Schritt ({last['line'][:80] if last else '-'})")
             check(G, f"C {mode} {name} {label[:60]}", not problems, f"{label} ⇒ zustand={kind} H={h} marke={latch} {problems}")
+
+
+# ------------------------------------------------------------------------------------------------------------------
+# Gruppe R – Abbruch während der Wiederherstellung (E160/E163)
+# ------------------------------------------------------------------------------------------------------------------
+def group_r(box, flakey):
+    """Je Modus observe/enforce zwei Cleanup-Zwischenzustände mit Journal: vor dem Festschreibpunkt (Sentinel gesetzt) und
+    danach (vor dem Löschen von db.<base>). Für jeden Systemaufruf der Wiederherstellung: Zustand herstellen, Wiederherstellung
+    dort mit SIGKILL abbrechen, Stromausfall, erneut wiederherstellen ⇒ eindeutiger Endzustand (vorher: alt mit bisheriger
+    zones.conf; danach: neu), Bereich entfernt, Konfiguration gültig, dritte Wiederherstellung wirkungslos."""
+    G = 'R'
+    for mode in [m for m in MODES if m != 'off']:
+        sc = scenarios(box, mode)
+        if 'zone_cleanup' not in sc:
+            continue
+        base, ep, mk = sc['zone_cleanup']
+        pts = persist_points(box, 'zone_cleanup', base, ep, mk)
+        jt = [i for i, p in enumerate(pts) if p['name'] == 'openat' and re.search(r'/' + re.escape(AREA) + r'/journal\.[0-9a-f]{16}\.tmp"', p['line'])]
+        dbu = [i for i, p in enumerate(pts) if re.search(r'unlink\("<B>/zones/db\.b\.as1\.test"\)', p['line'])]
+        targets = [('vor dem Festschreibpunkt', pts[jt[1]] if len(jt) > 1 else None, 'old'), ('nach dem Festschreibpunkt', pts[dbu[0]] if dbu else None, 'new')]
+        for label, p, want in targets:
+            if p is None:
+                check(G, f'R {mode} {label}: Abbruchpunkt im Ablauf gefunden', False, f'{len(pts)} Schritte')
+                continue
+
+            def make_state():
+                base()
+                t0 = box.tree()
+                call(box, ep, mk(), strace={'out': os.path.join(OUT, 'rcrash.txt'), 'inject': f"inject={p['name']}:signal=SIGKILL:when={p['when']}"})
+                flakey.power_loss()
+                return t0
+            make_state()
+            journal = os.path.exists(os.path.join(area_path(box), 'journal'))
+            tr = os.path.join(OUT, 'rec_base.txt')
+            recover(box, strace={'out': tr})
+            counts, rpts = {}, []
+            for l in trace_lines(tr, box.bind):
+                counts[l['name']] = counts.get(l['name'], 0) + 1
+                if l['rel'] and l['name'] in PERSIST_SYSCALLS:
+                    rpts.append({'name': l['name'], 'when': counts[l['name']], 'line': short(box, l)})
+            check(G, f'R {mode} {label}: Zustand mit Journal ({len(rpts)} Schritte der Wiederherstellung)', journal and len(rpts) > 0)
+            for q in rpts:
+                t_old = make_state()
+                recover(box, strace={'out': os.path.join(OUT, 'rec_kill.txt'), 'inject': f"inject={q['name']}:signal=SIGKILL:when={q['when']}"})
+                flakey.power_loss()
+                r2, r3 = recover(box), recover(box)
+                t_now = box.tree()
+                kind = state_kind(box, 'zone_cleanup', t_old, t_now)
+                problems = []
+                if kind != want:
+                    problems.append(f'zustand={kind} statt {want}')
+                if r2.get('state') not in ('recovered', 'clean') or r3.get('state') != 'clean':
+                    problems.append(f'Wiederherstellung {r2} {r3}')
+                if os.path.lexists(area_path(box)):
+                    problems.append('Bereich bleibt')
+                if want == 'old' and t_now.get('zones/zones.conf') != t_old.get('zones/zones.conf'):
+                    problems.append('zones.conf nicht zurückgeführt')
+                if want == 'new' and open(box.zonesconf).read() != box.expected_zonesconf():
+                    problems.append('zones.conf nicht neu')
+                if sh(['named-checkconf', os.path.join(box.bind, 'named.conf')], check_rc=False).returncode != 0:
+                    problems.append('Konfiguration ungültig')
+                ok_other, bad = other_files_ok(box, 'zone_cleanup', t_old, t_now, kind)
+                if not ok_other:
+                    problems.append(f'fremde Datei verändert: {bad}')
+                check(G, f"R {mode} {label} SIGKILL vor {q['name']}#{q['when']} {q['line'][:70]}", not problems, f'{problems}')
 
 
 # ------------------------------------------------------------------------------------------------------------------
@@ -1294,6 +1400,10 @@ MUTATIONS = [
     ('M29 fehlender fencing_mode als off (E118)', 'inc/fence.php',
      "        return 'invalid';   // E118: fehlender Schlüssel ⇒ Fehlkonfiguration, nie stillschweigend off",
      "        return 'off';", 'FG'),
+    # E160/E163 (nur as2b-Variante, dort laufen Journal und Wiederherstellung)
+    ('M30 Cleanup ohne Festschreibpunkt (E160)', 'api/v1/zones/zone_cleanup.php', "    $commit = cleanupCommit($txn, array_keys($candidates));",
+     "    $commit = 'ok';", 'C', 'zone_cleanup'),
+    ('M31 Rückführung ohne bisherige zones.conf (E163)', 'inc/cleanup_recovery.php', "    if ($ok && $zcAction === 'restore') {", "    if (false) {", 'R', 'zone_cleanup'),
     ('M15 off liest H', 'inc/fence.php', "    if ($mode === 'off') {\n        return ['allow' => true, 'http' => 200, 'body' => null];\n    }\n\n    $e = fenceEvaluate", "    $e = fenceEvaluate", 'G'),
 ]
 
@@ -1360,6 +1470,8 @@ def main():
             group_i(box)
         if 'C' in a.groups:
             group_c(box, flakey)
+        if 'R' in a.groups:
+            group_r(box, flakey)
         if 'L' in a.groups:
             group_l(box)
         if 'X' in a.groups:

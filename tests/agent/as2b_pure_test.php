@@ -13,7 +13,8 @@
  *   E  E128: Identität und verwalteter Pfad (E154 dnsIsManagedPathOf/dnsZoneConfigState mit Pfad, E156 Namen verwaister
  *      Dateien mit Großbuchstaben bzw. abschließendem Punkt, mehrdeutig und abweichend, E157 verwaltete Kontrollzone;
  *      Review: Eindeutigkeit über alle Klassen CH/HS, höchstens ein abschließender Punkt; Nachreview E159: nicht
- *      auflösbare file-Pfade ⇒ Referenzlage unbestimmt, Herkunftsnachweis verifyRemovalDecide)
+ *      auflösbare file-Pfade ⇒ Referenzlage unbestimmt; E160–E164: Entfernungsnachweis verifyRemovalDecide mit
+ *      vollständigem Vergleich ohne Maskierung, Sentinel-Zuordnung und Dateiidentität)
  *   Mit Ersatzprogrammen für dig, named-checkconf, named-checkzone und rndc (Linux, root; kein BIND, kein Netzwerk):
  *   C  Rundenspeicher der Kontrollzone (Wiederverwendung nur in derselben Runde und für denselben Nachweis)
  *   S  Abschnittsfrist (inc/proc.php)
@@ -337,27 +338,109 @@ if (run('E')) {
         && verifyTargetRefs($pIn, "$z/db.foo.test") === ['names' => ['foo.test'], 'complete' => true], implode(', ', $bad));
     t('E31 Namensauflösung bei nicht auflösbarem Pfad in der Konfiguration ⇒ config_refs_unresolved', verifyOrphanNames($cfg, $withFile($pIn, 'bar.test', '../x/db.y'), ['foo.test'])['foo.test']
         === ['name' => null, 'reason' => 'config_refs_unresolved']);
-    // Nachreview E159, Punkt 1: Herkunftsnachweis an der effektiven Konfiguration nach dem Entfernen der Includes
-    $pre = $proofOf(['foo.test' => "$z/db.foo.test", 'keep.test' => "$z/db.keep.test"]);
-    $postOk = $proofOf(['keep.test' => "$z/db.keep.test"]);
-    t('E32 Zone entfallen, keine Referenz, sonst unverändert ⇒ bestätigt', verifyRemovalDecide($cfg, $pre, $postOk, ['foo.test' => 'foo.test']) === []);
-    t('E33 fremde Anweisung mit db.<base> bleibt nach dem Entfernen des Includes ⇒ orphan_origin_unproven',
-        verifyRemovalDecide($cfg, $pre, $pre, ['foo.test' => 'foo.test']) === ['foo.test' => 'orphan_origin_unproven']);
+    // Nachreview E159, E160–E164: Entfernungsnachweis am nachgestellten Endzustand (Anweisungen aus named-checkconf -p)
+    $px = static function (string $text) use ($tmp): array {
+        $r = dnsParseCheckconf($text);
+        return ['state' => $r['ok'] ? 'ok' : 'format', 'reason' => null, 'zones' => $r['zones'], 'directory' => "$tmp/cache",
+            'stmts' => $r['stmts'], 'included' => [], 'unattributed' => false];
+    };
+    $zt = static fn (string $name, string $file, string $extra = ''): string => "zone \"$name\" {\n\ttype master;\n\tfile \"$file\";\n$extra};\n";
+    $opt = "options {\n\tdirectory \"$tmp/cache\";\n};\n";
+    $key = static fn (string $secret): string => "key \"k1\" {\n\talgorithm \"hmac-sha256\";\n\tsecret \"$secret\";\n};\n";
+    $acl = "acl \"a1\" {\n\t192.0.2.0/24;\n};\n";
+    $log = "logging {\n\tchannel \"c1\" {\n\t\tnull;\n\t};\n};\n";
+    $base = $acl . $log . $opt . $key('AAAAAAAA');
+    $pre = $px($base . $zt('foo.test', "$z/db.foo.test") . $zt('keep.test', "$z/db.keep.test", "\tallow-update {\n\t\tkey \"k1\";\n\t};\n"));
+    $postOk = $px($base . $zt('keep.test', "$z/db.keep.test", "\tallow-update {\n\t\tkey \"k1\";\n\t};\n"));
+    $ids = ['foo.test' => ['conf' => "$z/conf/foo.test.conf", 'db' => "$z/db.foo.test", 'ids' => [[7, 101], [7, 102]]],
+        'rest.test' => ['conf' => "$z/conf/rest.test.conf", 'db' => "$z/db.rest.test", 'ids' => [[7, 201]]],
+        'r.test' => ['conf' => "$z/conf/r.test.conf", 'db' => "$z/db.r.test", 'ids' => []]];
+    $links = [];   // Pfad ⇒ [realpath, [dev, ino]] (Symlinks, Hardlinks)
+    $fid = static function (string $path) use (&$links): array {
+        return isset($links[$path]) ? ['real' => $links[$path][0], 'id' => $links[$path][1]] : ['real' => $path, 'id' => [9, crc32($path)]];
+    };
+    $dec = static fn (array $pre, array $post, array $remove) => verifyRemovalDecide($cfg, $pre, $post, $remove, $ids, $fid);
+    t('E32 Zone entfallen, keine Referenz, alle übrigen Anweisungen textgleich ⇒ bestätigt', $dec($pre, $postOk, ['foo.test' => 'foo.test']) === []);
+    t('E33 fremde Anweisung mit db.<base> bleibt ⇒ orphan_origin_unproven', $dec($pre, $pre, ['foo.test' => 'foo.test']) === ['foo.test' => 'orphan_origin_unproven']);
     t('E34 Zone bleibt mit anderer Datei konfiguriert ⇒ orphan_origin_unproven',
-        verifyRemovalDecide($cfg, $pre, $withFile($postOk, 'foo.test', "$z/db.other"), ['foo.test' => 'foo.test']) === ['foo.test' => 'orphan_origin_unproven']);
+        $dec($pre, $px($base . $zt('foo.test', "$z/db.other") . $zt('keep.test', "$z/db.keep.test")), ['foo.test' => 'foo.test']) === ['foo.test' => 'orphan_origin_unproven']);
     t('E35 weitere Zone entfallen (verschachtelter Include) ⇒ config_change_unexpected für alle',
-        verifyRemovalDecide($cfg, $pre, $proofOf([]), ['foo.test' => 'foo.test']) === ['foo.test' => 'config_change_unexpected']);
+        $dec($pre, $px($base), ['foo.test' => 'foo.test']) === ['foo.test' => 'config_change_unexpected']);
     t('E36 nach dem Entfernen nicht auflösbarer Pfad ⇒ config_refs_unresolved',
-        verifyRemovalDecide($cfg, $pre, $withFile($postOk, 'bar.test', '../db.x'), ['foo.test' => 'foo.test']) === ['foo.test' => 'config_refs_unresolved']);
-    $preB = $proofOf(['keep.test' => "$z/db.keep.test"]);
-    t('E37 Regel b: unreferenziert, unverändert ⇒ bestätigt; weiter referenziert ⇒ orphan_still_referenced',
-        verifyRemovalDecide($cfg, $preB, $preB, ['rest.test' => null]) === []
-        && verifyRemovalDecide($cfg, $preB, $withFile($preB, 'other.test', "$z/db.rest.test"), ['rest.test' => null]) === ['rest.test' => 'orphan_still_referenced']);
-    t('E38 Nachweis nach dem Entfernen unbestimmbar bzw. wegen der Frist nicht gestartet ⇒ alle behalten',
-        verifyRemovalDecide($cfg, $pre, ['state' => 'undeterminable', 'reason' => 'checkconf_print_rc', 'zones' => [], 'directory' => null], ['foo.test' => 'foo.test', 'r.test' => null])
-            === ['foo.test' => 'config_undeterminable', 'r.test' => 'config_undeterminable']
-        && verifyRemovalDecide($cfg, $pre, ['state' => 'undeterminable', 'reason' => 'checkconf_print_not_started', 'zones' => [], 'directory' => null], ['foo.test' => 'foo.test'])
-            === ['foo.test' => 'budget_exhausted']);
+        $dec($pre, $px($base . $zt('keep.test', "$z/db.keep.test", "\tallow-update {\n\t\tkey \"k1\";\n\t};\n") . $zt('bar.test', '../db.x')), ['foo.test' => 'foo.test'])
+            === ['foo.test' => 'config_refs_unresolved']);
+    t('E37 Regel b: unverändert ⇒ bestätigt; weiter referenziert ⇒ orphan_still_referenced',
+        $dec($postOk, $postOk, ['rest.test' => null]) === []
+        && $dec($postOk, $px($base . $zt('keep.test', "$z/db.keep.test") . $zt('other.test', "$z/db.rest.test")), ['rest.test' => null]) === ['rest.test' => 'orphan_still_referenced']);
+    $und = static fn (string $reason, array $inc = [], bool $un = true): array => ['state' => 'undeterminable', 'reason' => $reason, 'zones' => [], 'directory' => null,
+        'stmts' => [], 'included' => $inc, 'unattributed' => $un];
+    t('E38 Nachweis unbestimmbar bzw. wegen der Frist nicht gestartet ⇒ alle behalten',
+        $dec($pre, $und('checkconf_print_format'), ['foo.test' => 'foo.test', 'r.test' => null]) === ['foo.test' => 'config_undeterminable', 'r.test' => 'config_undeterminable']
+        && $dec($pre, $und('checkconf_print_not_started'), ['foo.test' => 'foo.test']) === ['foo.test' => 'budget_exhausted']);
+    // E161: jede weitere Abweichung der effektiven Konfiguration – auch ohne Änderung von Zonenname und Klasse
+    $variants = [
+        'ACL entfallen' => $log . $opt . $key('AAAAAAAA'),
+        'Key entfallen' => $acl . $log . $opt,
+        'Logging geändert' => $acl . "logging {\n\tchannel \"c2\" {\n\t\tnull;\n\t};\n};\n" . $opt . $key('AAAAAAAA'),
+        'Geheimnis gleicher Länge geändert' => $acl . $log . $opt . $key('BBBBBBBB'),
+        'Anweisung hinzugekommen' => $base . "server 192.0.2.9/32 {\n\tkeys \"k1\";\n};\n",
+    ];
+    $bad = [];
+    foreach ($variants as $label => $b2) {
+        if ($dec($pre, $px($b2 . $zt('keep.test', "$z/db.keep.test", "\tallow-update {\n\t\tkey \"k1\";\n\t};\n")), ['foo.test' => 'foo.test']) !== ['foo.test' => 'config_change_unexpected']) {
+            $bad[] = $label;
+        }
+    }
+    if ($dec($pre, $px($base . $zt('keep.test', "$z/db.keep.test", "\tallow-update {\n\t\tkey \"k2\";\n\t};\n")), ['foo.test' => 'foo.test']) !== ['foo.test' => 'config_change_unexpected']) {
+        $bad[] = 'Zonenoption im Unterblock geändert';
+    }
+    if ($dec($pre, $px($base . $zt('keep.test', "$z/db.keep.test")), ['foo.test' => 'foo.test']) !== ['foo.test' => 'config_change_unexpected']) {
+        $bad[] = 'Zonenoption entfallen';
+    }
+    $preTwo = $px($base . $zt('a.test', "$z/db.a.test") . $zt('b.test', "$z/db.b.test") . $zt('foo.test', "$z/db.foo.test"));
+    if ($dec($preTwo, $px($base . $zt('b.test', "$z/db.b.test") . $zt('a.test', "$z/db.a.test")), ['foo.test' => 'foo.test']) !== ['foo.test' => 'config_change_unexpected']) {
+        $bad[] = 'Reihenfolge geändert';
+    }
+    t('E39 E161: ACL, Key, Logging, Geheimnis gleicher Länge, Zonenoption (auch im Unterblock), zusätzliche Anweisung, Reihenfolge ⇒ config_change_unexpected',
+        $bad === [], implode(', ', $bad));
+    t('E40 E164: Fehler eindeutig dem Sentinel zugeordnet ⇒ nur dieser Kandidat orphan_still_included; sonst alle behalten',
+        $dec($pre, $und('checkconf_print_rc', ['foo.test'], false), ['foo.test' => 'foo.test', 'rest.test' => null]) === ['foo.test' => 'orphan_still_included']
+        && $dec($pre, $und('checkconf_print_rc', ['foo.test'], true), ['foo.test' => 'foo.test', 'rest.test' => null]) === ['foo.test' => 'config_undeterminable', 'rest.test' => 'config_undeterminable']
+        && $dec($pre, $und('checkconf_print_rc', ['fremd.test'], false), ['foo.test' => 'foo.test']) === ['foo.test' => 'config_undeterminable']
+        && $dec($pre, $und('checkconf_print_rc', [], false), ['foo.test' => 'foo.test']) === ['foo.test' => 'config_undeterminable']);
+    $real = static fn (string $p): string|false => match ($p) { 'rel/foo.conf' => "$z/conf/foo.test.conf", 'missing' => false, default => $p };
+    $cc = ['foo.test' => "$z/conf/foo.test.conf", 'rest.test' => "$z/conf/rest.test.conf"];
+    $sa = static fn (string $out): array => verifySentinelAttribution($out, $cc, $real);
+    t('E41 E164 Zuordnung: Zeilen der Sentinel-Datei (auch relativ) ⇒ zugeordnet; fremde Zeile, Zeile ohne Datei bzw. keine Zeile ⇒ nicht zuordenbar',
+        $sa("$z/conf/foo.test.conf:1: unknown option 'dnsmanager-e160-sentinel'\n$z/conf/foo.test.conf:2: unexpected end of input\n") === ['included' => ['foo.test'], 'unattributed' => false]
+        && $sa("rel/foo.conf:1: unknown option 'x'\n$z/conf/rest.test.conf:1: unknown option 'x'\n") === ['included' => ['foo.test', 'rest.test'], 'unattributed' => false]
+        && $sa("$z/conf/foo.test.conf:1: unknown option 'x'\n/etc/bind/named.conf:3: unknown option 'y'\n")['unattributed'] === true
+        && $sa("named-checkconf: loading configuration failed\n")['unattributed'] === true
+        && $sa('')['unattributed'] === true);
+    $sym = $px($base . $zt('keep.test', "$z/db.keep.test", "\tallow-update {\n\t\tkey \"k1\";\n\t};\n") . $zt('ln.test', "$tmp/other/db.link"));
+    $preSym = $px($base . $zt('foo.test', "$z/db.foo.test") . $zt('keep.test', "$z/db.keep.test", "\tallow-update {\n\t\tkey \"k1\";\n\t};\n") . $zt('ln.test', "$tmp/other/db.link"));
+    $r1 = $dec($preSym, $sym, ['foo.test' => 'foo.test']);
+    $links["$tmp/other/db.link"] = ["$z/db.foo.test", [7, 102]];   // Symlink auf db.foo.test
+    $r2 = $dec($preSym, $sym, ['foo.test' => 'foo.test']);
+    $links["$tmp/other/db.link"] = ["$tmp/other/db.link", [7, 102]];   // Hardlink (gleiche Identität)
+    $r3 = $dec($preSym, $sym, ['foo.test' => 'foo.test']);
+    $links["$tmp/other/db.link"] = ["$z/conf/foo.test.conf", [7, 999]];   // Symlink auf die .conf
+    $r4 = $dec($preSym, $sym, ['foo.test' => 'foo.test']);
+    $links = [];
+    t('E42 E162: Pfadangabe verweist per Symlink bzw. Hardlink auf db.<base> oder .conf ⇒ file_identity_shared; Gegenprobe ohne ⇒ bestätigt',
+        $r1 === [] && $r2 === ['foo.test' => 'file_identity_shared'] && $r3 === ['foo.test' => 'file_identity_shared'] && $r4 === ['foo.test' => 'file_identity_shared'],
+        json_encode([$r1, $r2, $r3, $r4]));
+    $preNo = $pre;
+    unset($preNo['stmts']);
+    t('E43 Vorabnachweis ohne Anweisungen bzw. ohne Identitäten ⇒ config_undeterminable (fail-closed)',
+        $dec($preNo, $postOk, ['foo.test' => 'foo.test']) === ['foo.test' => 'config_undeterminable']
+        && verifyRemovalDecide($cfg, $pre, $postOk, ['foo.test' => 'foo.test'], [], $fid) === ['foo.test' => 'config_undeterminable']);
+    $pk = dnsParseCheckconf($base . $zt('keep.test', "$z/db.keep.test"));
+    t('E44 dnsParseCheckconf: Anweisungen vollständig und unmaskiert, Zonenindex, Text zusammengesetzt = Eingabe',
+        $pk['ok'] && count($pk['stmts']) === 5 && $pk['stmts'][4]['zone'] === 0 && $pk['stmts'][3]['kind'] === 'key'
+        && str_contains($pk['stmts'][3]['text'], 'AAAAAAAA') && implode('', array_column($pk['stmts'], 'text')) === $base . $zt('keep.test', "$z/db.keep.test"));
+    t('E45 verifyConfigPaths: absolute Zeichenketten ohne Duplikate (unescaped), relative nicht',
+        verifyConfigPaths($px($opt . $zt('a.test', '/x/db.a') . $zt('b.test', 'rel/db.b') . $zt('c.test', '/x/db.a'))['stmts']) === ["$tmp/cache", '/x/db.a']);
     t('E28 verwaist db.x.test.. mit passender Anweisung ⇒ zone_name_unresolved', verifyOrphanNames($cfg, $proofOf(['x.test' => "$z/db.x.test.."]), ['x.test..'])['x.test..']
         === ['name' => null, 'reason' => 'zone_name_unresolved']);
 }

@@ -32,6 +32,7 @@ require_once __DIR__ . '/../../../inc/file_utils.php';
 require_once __DIR__ . '/../../../inc/fence.php';
 require_once __DIR__ . '/../../../inc/dns_state.php';
 require_once __DIR__ . '/../../../inc/dns_verify.php';
+require_once __DIR__ . '/../../../inc/cleanup_recovery.php';
 require_once __DIR__ . '/../../../inc/response.php';
 
 // === Konfiguration laden und Token prüfen ===
@@ -104,6 +105,9 @@ if (!$fence['allow']) {
     $releaseLock();
     sendJsonResponse($fence['http'], $fence['body']);
 }
+
+// === E163: unterbrochenen Zonen-Cleanup wiederherstellen bzw. abschließen (alle Modi, vor jeder Änderung) ===
+agentCleanupRecoverOrFail($config, $as2, $releaseLock);
 
 // AS1: Verzeichnisse, deren Einträge eine Übernahme bzw. ein Rollback ändern kann
 $syncDirs = [$confDir, dirname($confDir), dirname($zonesConfPath)];

@@ -274,20 +274,125 @@ function verifyTargetRefs(array $proof, string $target): array {
 }
 
 /**
- * Nachreview E159: Zonenanweisungen der effektiven Konfiguration NACH dem Schreiben der Kandidaten-zones.conf (ein Aufruf
- * named-checkconf -p -x; ohne Zonenzahl des laufenden Servers, die vor dem Reload noch den alten Stand hat).
+ * E164 (rein): Fehlerzeilen eines gescheiterten named-checkconf den Sentinels zuordnen. Zuordenbar ist eine Zeile
+ * "<datei>:<zeile>: …", deren Datei auf eine Kandidaten-.conf auflöst (sie trägt den Sentinel). Jede andere Zeile – oder
+ * gar keine – macht das Ergebnis nicht zuordenbar; dann werden alle Kandidaten behalten. Die Zeilen selbst werden weder
+ * gespeichert noch zurückgegeben.
  *
- * @return array{state: string, reason: ?string, zones: array, directory: ?string}
+ * @param array<string, string> $candConfs Basisname ⇒ Pfad der Kandidaten-.conf
+ * @param callable|null         $real      realpath-Ersatz (reine Tests)
+ *
+ * @return array{included: string[], unattributed: bool}
  */
-function verifyZonesNow(array $config): array {
-    $fail = static fn (string $r): array => ['state' => 'undeterminable', 'reason' => $r, 'zones' => [], 'directory' => null];
+function verifySentinelAttribution(string $out, array $candConfs, ?callable $real = null): array {
+    $real ??= static fn (string $p): string|false => @realpath($p);
+    $byPath = [];
+    foreach ($candConfs as $base => $path) {
+        $r = $real($path);
+        $byPath[$r !== false ? $r : $path] = (string)$base;
+    }
+    $inc = [];
+    $un = false;
+    $lines = 0;
+    foreach (preg_split('/\r?\n/', $out) as $line) {
+        if (trim($line) === '') {
+            continue;
+        }
+        $lines++;
+        if (preg_match('/^(.+?):(\d+): /', $line, $m) !== 1) {
+            $un = true;
+            continue;
+        }
+        $r = $real($m[1]);
+        $key = $r !== false ? $r : $m[1];
+        if (isset($byPath[$key])) {
+            $inc[$byPath[$key]] = true;
+        } else {
+            $un = true;
+        }
+    }
+
+    return ['included' => array_keys($inc), 'unattributed' => $un || $lines === 0 || $inc === []];
+}
+
+/**
+ * E162 (rein): alle absoluten Pfadangaben (Zeichenketten mit führendem "/") der Anweisungen.
+ *
+ * @return string[]
+ */
+function verifyConfigPaths(array $stmts): array {
+    $out = [];
+    foreach ($stmts as $s) {
+        preg_match_all('/"((?:[^"\\\\]|\\\\.)*)"/', (string)$s['text'], $m);
+        foreach ($m[1] as $q) {
+            $q = stripcslashes($q);
+            if ($q !== '' && $q[0] === '/') {
+                $out[$q] = true;
+            }
+        }
+    }
+
+    return array_keys($out);
+}
+
+/** E162: realpath und [dev, ino] einer Pfadangabe (Symlinks aufgelöst) */
+function verifyFileId(string $path): array {
+    clearstatcache(true, $path);
+    $real = @realpath($path);
+    $st = @stat($path);
+
+    return ['real' => $real === false ? null : $real, 'id' => $st === false ? null : [(int)$st['dev'], (int)$st['ino']]];
+}
+
+/**
+ * E162 (rein mit $fileId): Verweist eine Pfadangabe der Konfiguration – direkt, über einen Symlink oder als Hardlink –
+ * auf die .conf bzw. db.<base> eines Kandidaten (Identitäten vor dem Ersetzen ermittelt)?
+ *
+ * @param array{conf: string, db: string, ids: array<int, array{int, int}>} $ident
+ */
+function verifyIdentityShared(array $paths, array $ident, callable $fileId): bool {
+    foreach ($paths as $p) {
+        if ($p === $ident['conf'] || $p === $ident['db']) {
+            return true;
+        }
+        $f = $fileId($p);
+        if ($f['real'] !== null && ($f['real'] === $ident['conf'] || $f['real'] === $ident['db'])) {
+            return true;
+        }
+        if ($f['id'] !== null && in_array($f['id'], $ident['ids'], true)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+/**
+ * Nachreview E159, E160/E161/E164: effektive Konfiguration nach dem Schreiben der Kandidaten-zones.conf und dem Setzen der
+ * Sentinels – ein Aufruf named-checkconf -p OHNE -x (E161: Geheimnisse werden mitverglichen). Die Ausgabe bleibt im
+ * Speicher und wird nie zurückgegeben oder protokolliert; scheitert die Prüfung, werden nur die Fehlerzeilen den
+ * Sentinels zugeordnet (E164).
+ *
+ * @param array<string, string> $candConfs Basisname ⇒ Pfad der Kandidaten-.conf
+ *
+ * @return array{state: string, reason: ?string, zones: array, directory: ?string, stmts: array, included: string[], unattributed: bool}
+ */
+function verifyZonesNow(array $config, array $candConfs = []): array {
+    $fail = static fn (string $r, array $inc = [], bool $un = true): array => ['state' => 'undeterminable', 'reason' => $r,
+        'zones' => [], 'directory' => null, 'stmts' => [], 'included' => $inc, 'unattributed' => $un];
     $checkconf = (string)($config['bind_named_checkconf'] ?? '/usr/bin/named-checkconf');
     $conf = (string)($config['bind_named_conf_path'] ?? '/etc/bind/named.conf');
-    $x = agentRunProcess([$checkconf, '-p', '-x', $conf], AGENT_CAP_CHECKCONF);
-    if ($x['status'] !== 'ok' || $x['exit_code'] !== 0) {
-        return $fail('checkconf_print_' . ($x['status'] === 'ok' ? 'rc' : $x['status']));
+    $x = agentRunProcess([$checkconf, '-p', $conf], AGENT_CAP_CHECKCONF);
+    if ($x['status'] !== 'ok') {
+        return $fail('checkconf_print_' . $x['status']);
+    }
+    if ($x['exit_code'] !== 0) {
+        $a = verifySentinelAttribution($x['output'], $candConfs);
+        unset($x);
+        return $fail('checkconf_print_rc', $a['included'], $a['unattributed']);
     }
     $px = dnsParseCheckconf($x['output']);
+    unset($x);
     if (!$px['ok']) {
         return $fail('checkconf_print_format');
     }
@@ -296,84 +401,117 @@ function verifyZonesNow(array $config): array {
         return $fail('directory_unresolved');
     }
 
-    return ['state' => 'ok', 'reason' => null, 'zones' => $px['zones'], 'directory' => $directory];
+    return ['state' => 'ok', 'reason' => null, 'zones' => $px['zones'], 'directory' => $directory, 'stmts' => $px['stmts'],
+        'included' => [], 'unattributed' => false];
 }
 
 /**
- * Nachreview E159 (rein): Nachweis der Herkunft nach dem Entfernen der Kandidaten-Includes. Ein Include ist kein
- * Herkunftsnachweis (named-checkconf ordnet Anweisungen keiner Quelldatei zu); bestätigt wird deshalb an der effektiven
- * Konfiguration, die BIND selbst aus dem Include-Baum bildet:
- *   - keine Anweisung (jede Klasse) referenziert db.<base> mehr; alle file-Pfade eindeutig auflösbar;
- *   - die nachgewiesene Zone eines Kandidaten nach Regel a ist entfallen;
- *   - sonst hat sich nichts geändert: genau diese Zonen sind entfallen, keine weitere ist entfallen oder hinzugekommen
- *     (verschachtelte Includes, wirkungslose zones.conf ⇒ fail-closed).
+ * Nachreview E159, E160–E164 (rein mit $fileId): Entfernungsnachweis am nachgestellten Endzustand. Ein Include ist kein
+ * Herkunftsnachweis; geprüft wird der Zustand, den das Entfernen herstellt: zones.conf ohne die Includes der Kandidaten
+ * und ihre .conf durch einen Sentinel ersetzt (E160).
+ *   - Prüfung gescheitert: Fehler eindeutig Sentinels zugeordnet ⇒ genau diese Kandidaten orphan_still_included (noch
+ *     irgendwo eingebunden, auch verschachtelt oder per Glob); sonst alle behalten (E164);
+ *   - keine Anweisung (jede Klasse) referenziert db.<base>; alle file-Pfade eindeutig auflösbar; die nachgewiesene Zone
+ *     eines Kandidaten nach Regel a ist entfallen;
+ *   - keine Pfadangabe verweist direkt, per Symlink oder Hardlink auf .conf bzw. db.<base> (E162);
+ *   - E161: alle Anweisungen der obersten Ebene sind textgleich (ohne Maskierung) mit denen vor der Änderung, abzüglich
+ *     genau der erwarteten Zonenanweisungen der Kandidaten nach Regel a (Reihenfolge erhalten).
  *
- * @param array $pre    ['zones' => …, 'directory' => …] des Vorabnachweises (vor der Änderung)
- * @param array $post   verifyZonesNow() nach dem Schreiben der Kandidaten-zones.conf
+ * @param array $pre    Vorabnachweis (zones, directory, stmts; vor der Änderung)
+ * @param array $post   verifyZonesNow() am nachgestellten Endzustand
  * @param array<string, ?string> $remove Basisname => nachgewiesener Zonenname (Regel a) bzw. null (Regel b)
+ * @param array<string, array> $ident Basisname ⇒ Identitäten (cleanupIdent)
  *
  * @return array<string, string> Basisname => Grund für nicht bestätigte Kandidaten (leer: alle bestätigt)
  */
-function verifyRemovalDecide(array $config, array $pre, array $post, array $remove): array {
+function verifyRemovalDecide(array $config, array $pre, array $post, array $remove, array $ident = [], ?callable $fileId = null): array {
     $all = static fn (string $why): array => array_fill_keys(array_map('strval', array_keys($remove)), $why);
     if ($post['state'] !== 'ok') {
+        $inc = $post['included'] ?? [];
+        if (($post['reason'] ?? null) === 'checkconf_print_rc' && empty($post['unattributed']) && $inc !== []
+            && array_diff($inc, array_map('strval', array_keys($remove))) === []) {
+            return array_fill_keys($inc, 'orphan_still_included');
+        }
         return $all(verifyNotStarted($post['reason']) ? 'budget_exhausted' : 'config_undeterminable');
     }
-    $count = static function (array $zones): array {
-        $c = [];
-        foreach ($zones as $z) {
-            $k = $z[1] . ' ' . $z[0];
-            $c[$k] = ($c[$k] ?? 0) + 1;
-        }
-        return $c;
-    };
-    $after = $count($post['zones']);
+    if (!isset($pre['stmts']) || !is_array($pre['stmts'])) {
+        return $all('config_undeterminable');
+    }
+    $fileId ??= 'verifyFileId';
+    $present = [];
+    foreach ($post['zones'] as $z) {
+        $present[$z[1] . ' ' . $z[0]] = true;
+    }
+    $paths = verifyConfigPaths($post['stmts']);
     $fail = [];
     foreach ($remove as $base => $name) {
-        $refs = verifyTargetRefs($post, verifyOrphanTarget($config, (string)$base));
+        $base = (string)$base;
+        $refs = verifyTargetRefs($post, verifyOrphanTarget($config, $base));
         if (!$refs['complete']) {
-            $fail[(string)$base] = 'config_refs_unresolved';
-        } elseif ($refs['names'] !== [] || ($name !== null && isset($after['IN ' . $name]))) {
-            $fail[(string)$base] = $name !== null ? 'orphan_origin_unproven' : 'orphan_still_referenced';
+            $fail[$base] = 'config_refs_unresolved';
+        } elseif ($refs['names'] !== [] || ($name !== null && isset($present['IN ' . $name]))) {
+            $fail[$base] = $name !== null ? 'orphan_origin_unproven' : 'orphan_still_referenced';
+        } elseif (isset($ident[$base]) && verifyIdentityShared($paths, $ident[$base], $fileId)) {
+            $fail[$base] = 'file_identity_shared';
+        } elseif (!isset($ident[$base])) {
+            $fail[$base] = 'config_undeterminable';
         }
     }
     if ($fail !== []) {
         return $fail;
     }
-    $before = $count($pre['zones']);
+    // E161: erwarteter Endzustand = Anweisungen vorher ohne genau die Zonenanweisungen der Kandidaten nach Regel a
+    $drop = [];
+    foreach ($remove as $base => $name) {
+        if ($name === null) {
+            continue;
+        }
+        $target = verifyOrphanTarget($config, (string)$base);
+        $hits = [];
+        foreach ($pre['stmts'] as $i => $s) {
+            $z = $s['zone'] !== null ? ($pre['zones'][$s['zone']] ?? null) : null;
+            if ($z === null || $z[0] !== $name || $z[1] !== 'IN') {
+                continue;
+            }
+            foreach ($z[2]['file'] ?? [] as $f) {
+                if (dnsResolveConfPath((string)$f, $pre['directory']) === $target) {
+                    $hits[] = $i;
+                    break;
+                }
+            }
+        }
+        if (count($hits) !== 1 || isset($drop[$hits[0]])) {
+            return $all('config_change_unexpected');
+        }
+        $drop[$hits[0]] = true;
+    }
     $expected = [];
-    foreach ($remove as $name) {
-        if ($name !== null) {
-            $expected['IN ' . $name] = ($expected['IN ' . $name] ?? 0) + 1;
+    foreach ($pre['stmts'] as $i => $s) {
+        if (!isset($drop[$i])) {
+            $expected[] = $s['text'];
         }
     }
-    $diff = [];
-    foreach ($before + $after as $k => $_) {
-        $d = ($before[$k] ?? 0) - ($after[$k] ?? 0);
-        if ($d !== 0) {
-            $diff[$k] = $d;
-        }
-    }
-    ksort($diff);
-    ksort($expected);
+    $actual = array_map(static fn (array $s): string => $s['text'], $post['stmts']);
 
-    return $diff === $expected ? [] : $all('config_change_unexpected');
+    return $expected === $actual ? [] : $all('config_change_unexpected');
 }
 
 /**
- * Nachreview E159: Herkunftsnachweis nach dem Schreiben der Kandidaten-zones.conf (unter der Agent-Sperre). Läuft nur mit
- * ausreichender Restzeit und mit eigener Abschnittsfrist, die Reload und Antwort ihr Budget lässt; sonst fail-closed.
+ * Nachreview E159, E160: Entfernungsnachweis nach dem Schreiben der Kandidaten-zones.conf und dem Setzen der Sentinels
+ * (unter der Agent-Sperre). Läuft nur mit ausreichender Restzeit und mit eigener Abschnittsfrist, die Reload und Antwort
+ * ihr Budget lässt; sonst fail-closed.
  *
  * @return array<string, string> wie verifyRemovalDecide()
  */
-function verifyRemovalProof(array $config, array $pre, array $remove): array {
+function verifyRemovalProof(array $config, array $pre, array $remove, array $ident): array {
     $keep = AGENT_CAP_RNDC_RELOAD + VERIFY_RESPONSE_RESERVE + AGENT_PROC_KILL_MAX;
     if (agentRemaining() < $keep + AGENT_PROC_MIN_RUNTIME) {
         return array_fill_keys(array_map('strval', array_keys($remove)), 'budget_exhausted');
     }
-    $post = agentWithSectionDeadline(agentWorkDeadline() - $keep, static fn (): array => verifyZonesNow($config));
+    $candConfs = array_map(static fn (array $i): string => $i['conf'], $ident);
+    $post = agentWithSectionDeadline(agentWorkDeadline() - $keep, static fn (): array => verifyZonesNow($config, $candConfs));
 
-    return verifyRemovalDecide($config, $pre, $post, $remove);
+    return verifyRemovalDecide($config, $pre, $post, $remove, $ident);
 }
 
 // ------------------------------------------------------------------------------------------------------------------
@@ -486,7 +624,8 @@ function verifyLoaded(array $config, string $zoneName, float $reloadEnd): array 
  * @return array{names: array<string, array{name: ?string, reason: ?string}>, proof: array,
  *               refs?: array<string, ?int>, pre?: array{zones: array, directory: ?string}}
  *         refs (E159, nur mit gültigem Nachweis): Zahl der Zonenanweisungen je Basisname, deren file auf db.<base> auflöst;
- *         null bei nicht vollständig auflösbaren file-Pfaden. pre: Zonenanweisungen vor der Änderung (Herkunftsnachweis).
+ *         null bei nicht vollständig auflösbaren file-Pfaden. pre: Zonenanweisungen und (E161) alle Anweisungen ohne
+ *         Maskierung vor der Änderung (Entfernungsnachweis; enthält Geheimnisse – nie protokollieren oder zurückgeben).
  */
 function verifyCleanupNames(array $config, array $bases): array {
     $t0 = microtime(true);
@@ -503,8 +642,9 @@ function verifyCleanupNames(array $config, array $bases): array {
     if (agentRemaining() < VERIFY_PREPROOF_MIN_REMAINING) {
         return ['names' => $open('budget_exhausted'), 'proof' => $meta('skipped', 'budget_exhausted')];
     }
+    // E161: ohne Maskierung (-p ohne -x); die Anweisungen bleiben im Speicher (Vergleich im Entfernungsnachweis)
     $proof = agentWithSectionDeadline(agentWorkDeadline() - VERIFY_PREPROOF_RESERVE,
-        static fn (): array => dnsConfigProof($config, true));
+        static fn (): array => dnsConfigProof($config, true, true));
     // Dynamische Prüfung danach: Ist die Reserve für Preflight, Reload und Antwort nicht mehr sicher vorhanden, wird das
     // Ergebnis verworfen (kein Ersatznachweis)
     if (agentRemaining() < VERIFY_PREPROOF_AFTER_MIN) {
@@ -524,7 +664,7 @@ function verifyCleanupNames(array $config, array $bases): array {
     }
 
     return ['names' => verifyOrphanNames($config, $proof, $bases), 'proof' => $meta('ok', null), 'refs' => $refs,
-        'pre' => ['zones' => $proof['zones'], 'directory' => $proof['directory']]];
+        'pre' => ['zones' => $proof['zones'], 'directory' => $proof['directory'], 'stmts' => $proof['stmts'] ?? null]];
 }
 
 /**
@@ -687,9 +827,9 @@ function agentVerifyLoaded(array $config, string $zoneName, float $reloadEnd): a
     return verifyLoaded($config, $zoneName, $reloadEnd);
 }
 
-/** Nachreview E159: Einstiegspunkt des Herkunftsnachweises (die AS1-Regression ersetzt ihn in ihrer Kopie) */
-function agentRemovalProof(array $config, array $pre, array $remove): array {
-    return verifyRemovalProof($config, $pre, $remove);
+/** Nachreview E159, E160: Einstiegspunkt des Entfernungsnachweises (die AS1-Regression ersetzt ihn in ihrer Kopie) */
+function agentRemovalProof(array $config, array $pre, array $remove, array $ident): array {
+    return verifyRemovalProof($config, $pre, $remove, $ident);
 }
 
 function agentCleanupNames(array $config, array $bases): array {

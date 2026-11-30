@@ -37,6 +37,17 @@
  * Sind alle Verwaisten betroffen: 409 orphan_unresolved, effect none, keine Änderung, kein Reload; sonst
  * cleanup_incomplete mit effect partial. Modus off unverändert.
  *
+ * E160–E164 (Nachreview E159, observe/enforce): Ein Include ist kein Herkunftsnachweis. Vor dem Löschen wird der Zustand
+ * nach dem Entfernen an Ort und Stelle nachgestellt und von BIND geprüft: Sicherungen und Journal dauerhaft im
+ * Wiederherstellungsbereich (inc/cleanup_recovery.php), zones.conf ohne die Includes der Kandidaten, jede Kandidaten-.conf
+ * durch einen in jedem Include-Kontext ungültigen Sentinel ersetzt. Bestätigt ist ein Kandidat nur, wenn die Prüfung
+ * gelingt (nirgends mehr eingebunden, auch nicht verschachtelt oder per Glob), keine Anweisung und keine Pfadangabe
+ * (auch per Symlink/Hardlink) db.<base> bzw. die .conf verwendet und alle Anweisungen ohne Maskierung textgleich mit
+ * dem Stand vorher sind – abzüglich genau der erwarteten Zonenanweisungen. Danach Festschreibpunkt (Journal committed),
+ * erst dann Löschen. Nicht bestätigte Kandidaten werden behalten (Original zurück); sonst vollständige Rückführung.
+ * E163: Am Anfang (alle Modi) wird ein unterbrochener Vorgang wiederhergestellt bzw. abgeschlossen; ist sein Zustand
+ * nicht eindeutig, wird ohne Änderung abgelehnt (500 cleanup_recovery_failed).
+ *
  * Sicherheit:
  * - Zugriff nur mit gültigem Bearer-Token
  * - Kein Datenbankzugriff erforderlich
@@ -51,6 +62,7 @@ require_once __DIR__ . '/../../../inc/file_utils.php';
 require_once __DIR__ . '/../../../inc/fence.php';
 require_once __DIR__ . '/../../../inc/dns_state.php';
 require_once __DIR__ . '/../../../inc/dns_verify.php';
+require_once __DIR__ . '/../../../inc/cleanup_recovery.php';
 require_once __DIR__ . '/../../../inc/response.php';
 
 // === Konfiguration laden und Token prüfen ===
@@ -131,6 +143,9 @@ if (!$fence['allow']) {
     $releaseLock();
     sendJsonResponse($fence['http'], $fence['body']);
 }
+
+// === E163: unterbrochenen Cleanup wiederherstellen bzw. abschließen (alle Modi, unter dem Lock, vor jeder Änderung) ===
+agentCleanupRecoverOrFail($config, $as2, $releaseLock);
 
 // === Verwaltete .conf-Dateien scannen ===
 // S43 (AS1): Lesefehler des Verzeichnisses erkennen (sonst "keine verwaisten Zonen" als Erfolg)
@@ -292,9 +307,52 @@ foreach ($orphanConfFiles as $base => $file) {
 }
 // Die Sicherung der bisherigen zones.conf (für Rollback) liegt bereits vollständig gelesen vor (E98, oben).
 
-// Nachreview E159: höchstens zwei Runden aus Schreiben, Preflight und Herkunftsnachweis. Nicht bestätigte Kandidaten werden
-// behalten (ihr Include bleibt); bleibt kein Kandidat bzw. scheitert auch die zweite Runde, wird die bisherige zones.conf
-// wiederhergestellt und nichts entfernt.
+// === E160 (observe/enforce): Vorgang beginnen – Voraussetzungen je Kandidat (E162), Sicherungen und Journal dauerhaft ===
+$txn = null;
+if ($as2) {
+    $confReal = [];
+    foreach ($candidates as $base => $name) {
+        $confReal[(string)$base] = $orphanReal[$base];
+    }
+    $begin = cleanupBegin($config, $confReal, $zonesConfPath, $zonesConfExisted, $zonesConfExisted ? (string)$oldZonesConf : null, $oldZonesConfPerms);
+    foreach ($begin['retained'] as $base => $why) {
+        $retained[$base] = $why;
+        unset($candidates[$base]);
+    }
+    $txn = $begin['txn'];
+    if ($candidates === []) {
+        $respondRetained();   // nichts verändert
+    }
+}
+
+// Rückführung vor dem Festschreibpunkt: observe/enforce über das Journal (zones.conf und Originale, E163), Modus off wie
+// bisher (nur zones.conf)
+$restoreAll = static function () use (&$txn, $config, $zonesConfExisted, $zonesConfPath, $oldZonesConf, $oldZonesConfPerms): bool {
+    if ($txn !== null) {
+        $txn = null;
+        return agentCleanupRecover($config)['state'] === 'recovered';
+    }
+    $restored = $zonesConfExisted
+        ? writeTextFileAtomic($zonesConfPath, $oldZonesConf, $oldZonesConfPerms)
+        : (pathState($zonesConfPath) === 'absent' || @unlink($zonesConfPath));   // E99
+    // AS1: wiederhergestellten Zustand dauerhaft machen
+    return $restored && syncDirectory(dirname($zonesConfPath));
+};
+$failRollback = static function (string $what) use ($releaseLock): never {
+    error_log("[zone_cleanup] ROLLBACK FEHLGESCHLAGEN: $what");
+    $releaseLock();
+    sendJsonResponse(500, [
+        'status' => 'error',
+        'message' => "$what – Rückführung fehlgeschlagen, manuelle Prüfung der BIND-Konfiguration erforderlich (Sicherungen bleiben erhalten). Keine Orphans entfernt, kein Reload.",
+        'rollback' => 'failed',
+        'code' => 'orphan_unresolved',
+        'effect' => 'unknown'
+    ]);
+};
+
+// Nachreview E159: höchstens zwei Runden aus Schreiben, Preflight und Entfernungsnachweis. Nicht bestätigte Kandidaten
+// werden behalten (Original und Include zurück); bleibt kein Kandidat bzw. scheitert auch die zweite Runde, wird der
+// Vorgang vollständig zurückgeführt und nichts entfernt.
 for ($round = 1; ; $round++) {
     $removeSet = [];
     foreach ($candidates as $base => $name) {
@@ -303,8 +361,12 @@ for ($round = 1; ; $round++) {
     $zonesConfContent = $buildZonesConf($removeSet);
 
     // === C: zones.conf atomar ersetzen (Temp-Datei im selben Verzeichnis + rename) ===
-    // Bei Fehler bleibt die bisherige zones.conf unverändert (kein Rollback nötig).
+    // Bei Fehler bleibt die bisherige zones.conf unverändert. E160: Mit Journal wird der Vorgang zurückgeführt (auch die
+    // zones.conf und die Sentinels einer ersten Runde).
     if (!writeTextFileAtomic($zonesConfPath, $zonesConfContent)) {
+        if ($txn !== null && !$restoreAll()) {
+            $failRollback('Fehler beim Schreiben von zones.conf');
+        }
         $releaseLock();
         sendJsonResponse(500, ['status' => 'error', 'message' => 'Fehler beim Schreiben von zones.conf']);
     }
@@ -313,13 +375,9 @@ for ($round = 1; ; $round++) {
     $preflight = $as2 ? agentCheckconfTimed($config) : checkBindConfig();
     if (!$preflight['ok']) {
         $preflightTimeout = $as2 && $preflight['status'] !== 'ok';
-        // Alte zones.conf wiederherstellen (atomar) bzw. entfernen, falls sie vorher nicht existierte.
-        // Es wurden noch keine Orphan-Dateien gelöscht; kein Reload.
-        $restored = $zonesConfExisted
-            ? writeTextFileAtomic($zonesConfPath, $oldZonesConf, $oldZonesConfPerms)
-            : (pathState($zonesConfPath) === 'absent' || @unlink($zonesConfPath));   // E99
-        // AS1: wiederhergestellten Zustand dauerhaft machen
-        $restored = $restored && syncDirectory(dirname($zonesConfPath));
+        // Alte zones.conf wiederherstellen (atomar) bzw. entfernen, falls sie vorher nicht existierte (E160: über das
+        // Journal einschließlich der Originale einer früheren Runde). Es wurden noch keine Orphan-Dateien gelöscht; kein Reload.
+        $restored = $restoreAll();
 
         if (!$restored) {
             error_log('[zone_cleanup] ROLLBACK FEHLGESCHLAGEN: zones.conf konnte nach named-checkconf-Fehler nicht wiederhergestellt werden');
@@ -365,8 +423,19 @@ for ($round = 1; ; $round++) {
     if (!$as2) {
         break;
     }
-    // === Nachreview E159: Herkunftsnachweis an der effektiven Konfiguration nach dem Entfernen der Includes ===
-    $failing = agentRemovalProof($config, $verifyNames['pre'] ?? ['zones' => [], 'directory' => null], $candidates);
+    // === E160: Endzustand nach dem Entfernen nachstellen – Kandidaten-.conf durch Sentinels ersetzen ===
+    if (!cleanupPlaceSentinels($txn, array_keys($candidates))) {
+        foreach ($candidates as $base => $name) {
+            $retained[$base] = 'recovery_io_failed';
+        }
+        if (!$restoreAll()) {
+            $failRollback('Sentinel nicht setzbar');
+        }
+        $respondRetained();
+    }
+    // === Nachreview E159, E160–E164: Entfernungsnachweis am nachgestellten Endzustand ===
+    $failing = agentRemovalProof($config, $verifyNames['pre'] ?? ['zones' => [], 'directory' => null], $candidates,
+        cleanupIdent($txn, array_keys($candidates)));
     if ($failing === []) {
         break;
     }
@@ -374,28 +443,52 @@ for ($round = 1; ; $round++) {
         $retained[$base] = $why;
         unset($candidates[$base]);
     }
-    if ($candidates === [] || $round >= 2) {
+    // Vor einer weiteren Runde alle Sentinels zurück: Preflight und Nachweis jeder Runde beginnen mit den Originalen
+    // (BIND meldet ggf. nur den ersten noch eingebundenen Sentinel; die übrigen prüft erst die nächste Runde)
+    $restoredOk = true;
+    foreach (array_keys($txn['placed']) as $base) {
+        $restoredOk = $restoredOk && cleanupRestoreConf($txn, (string)$base);
+    }
+    if (!$restoredOk || $candidates === [] || $round >= 2) {
         foreach ($candidates as $base => $name) {
             $retained[$base] = 'removal_proof_incomplete';
         }
-        // bisherige zones.conf wiederherstellen; es wurde noch nichts gelöscht, kein Reload
-        $restored = $zonesConfExisted
-            ? writeTextFileAtomic($zonesConfPath, $oldZonesConf, $oldZonesConfPerms)
-            : (pathState($zonesConfPath) === 'absent' || @unlink($zonesConfPath));   // E99
-        $restored = $restored && syncDirectory(dirname($zonesConfPath));
-        if (!$restored) {
-            error_log('[zone_cleanup] ROLLBACK FEHLGESCHLAGEN: zones.conf konnte nach fehlendem Herkunftsnachweis nicht wiederhergestellt werden');
-            $releaseLock();
-            sendJsonResponse(500, [
-                'status' => 'error',
-                'message' => 'Herkunft der Verwaisten nicht nachgewiesen und Wiederherstellung der zones.conf fehlgeschlagen – manuelle Prüfung der BIND-Konfiguration erforderlich. Keine Orphans entfernt, kein Reload.',
-                'rollback' => 'failed',
-                'code' => 'orphan_unresolved',
-                'effect' => 'unknown'
-            ]);
+        // vollständige Rückführung; es wurde noch nichts gelöscht, kein Reload
+        if (!$restoreAll()) {
+            $failRollback('Entfernung der Verwaisten nicht nachgewiesen');
         }
         $respondRetained();
     }
+}
+
+// === E160: Festschreibpunkt (Journal committed, dauerhaft) – erst danach wird gelöscht ===
+$applied = null;
+if ($txn !== null) {
+    $commit = cleanupCommit($txn, array_keys($candidates));
+    if ($commit === 'unchanged') {
+        foreach ($candidates as $base => $name) {
+            $retained[$base] = 'recovery_io_failed';
+        }
+        if (!$restoreAll()) {
+            $failRollback('Festschreiben nicht möglich');
+        }
+        $respondRetained();
+    }
+    if ($commit === 'unknown') {
+        // Journal geschrieben, Dauerhaftigkeit nicht bestätigt: nichts löschen; der nächste Aufruf schließt den Vorgang
+        // ab (Journal festgeschrieben) bzw. führt ihn zurück (Journal nach einem Absturz noch prepared)
+        error_log('[zone_cleanup] Festschreibpunkt nicht dauerhaft bestätigt – Abschluss beim nächsten Aufruf');
+        $releaseLock();
+        sendJsonResponse(500, [
+            'status' => 'error',
+            'message' => 'Festschreiben des Cleanups nicht dauerhaft bestätigt – Abschluss beim nächsten Aufruf, kein Reload',
+            'code' => 'cleanup_incomplete',
+            'removed_conf' => [],
+            'removed_zone_files' => [],
+            'effect' => 'unknown'
+        ]);
+    }
+    $applied = cleanupApplyCommitted($config, $txn['journal']);
 }
 
 // === D: erst jetzt pro Orphan zuerst die exakt gepaarte db.<zone>, danach die verwaiste .conf entfernen ===
@@ -412,6 +505,31 @@ foreach ($orphanConfFiles as $base => $confFile) {
     if (isset($retained[$base])) {
         // E128 (E159): nicht eindeutig zugeordnet bzw. nicht eingebunden ⇒ nichts entfernen
         $errors[] = "Verwaiste Zone nicht eindeutig zugeordnet, behalten: $base ({$retained[$base]})";
+        $zoneResults[] = $zr;
+        continue;
+    }
+    if ($applied !== null) {
+        // E160: nach dem Festschreibpunkt über das Journal entfernt (db.<base> zuerst, dann Sentinel; Merker wie E99)
+        $a = $applied['zones'][(string)$base] ?? ['conf' => 'unknown', 'file' => 'unknown', 'error' => 'conflict'];
+        $zr['conf'] = $a['conf'];
+        $zr['file'] = $a['file'];
+        if ($a['file'] === 'removed') {
+            $removedZoneFiles[] = basename($zoneFile);
+        }
+        if ($a['conf'] === 'removed') {
+            $removedConf[] = basename($confFile);
+        }
+        $msg = match ($a['error']) {
+            null => null,
+            'db_unverifiable' => 'Verwaiste Zonendatei nicht prüfbar: ' . basename($zoneFile),
+            'db_unlink' => 'Verwaiste Zonendatei konnte nicht entfernt werden: ' . basename($zoneFile),
+            'db_foreign' => 'Verwaiste Zonendatei nach dem Nachweis verändert, behalten: ' . basename($zoneFile),
+            'conf_unlink' => 'Verwaiste Konfigurationsdatei konnte nicht entfernt werden: ' . basename($confFile),
+            default => "Verwaiste Zone nicht eindeutig abschließbar, behalten: $base",
+        };
+        if ($msg !== null) {
+            $errors[] = $msg;
+        }
         $zoneResults[] = $zr;
         continue;
     }
@@ -447,6 +565,9 @@ foreach ($orphanConfFiles as $base => $confFile) {
     $removedConf[] = basename($confFile);
     $zr['conf'] = 'removed';
     $zoneResults[] = $zr;
+}
+if ($applied !== null && $applied['pending']) {
+    $errors[] = 'Cleanup nicht vollständig abgeschlossen – Abschluss beim nächsten Aufruf (Wiederherstellungsbereich)';
 }
 
 // === AS1: Änderungen dauerhaft machen (fsync der Verzeichnisse) vor dem Reload ===

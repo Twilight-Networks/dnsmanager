@@ -250,12 +250,21 @@ Betriebshinweise:
 - E159: In `observe`/`enforce` entfernt der Cleanup eine Verwaiste nur bei eindeutig nachgewiesenem Namen und in
   `zones.conf` eingebundener `.conf` – oder, wenn sie nicht eingebunden ist und keine Zonenanweisung ihre Zonendatei
   referenziert (Wiederholung nach gescheitertem Löschen) – und nur, wenn nach dem Entfernen der Includes die effektive
-  BIND-Konfiguration die Herkunft bestätigt (Zone entfallen, Datei nicht mehr referenziert, sonst keine Änderung).
+  BIND-Konfiguration den Endzustand bestätigt (E160–E164: `.conf` durch einen Sentinel ersetzt und nirgends mehr
+  eingebunden, Zone entfallen, Datei weder referenziert noch per Symlink/Hardlink verwendet, alle übrigen Anweisungen
+  ohne Maskierung unverändert).
   `file`-Pfade mit `.`/`..` in der Konfiguration verhindern jede solche Entfernung (`config_refs_unresolved`); nicht
   eingebundene `.conf` werden nie neu eingebunden. Sonst bleiben `.conf`, Zonendatei und Include erhalten (`zones[].served_reason`
   nennt den Grund, z. B. `orphan_not_included` oder `budget_exhausted`). Sind alle Verwaisten betroffen, antwortet der
   Agent mit 409 `orphan_unresolved` ohne Änderung. Abhilfe: Ursache klären (Konfiguration, fremde Anweisung, Restzeit)
   und den Cleanup erneut auslösen; im Modus `off` gilt das bisherige Verhalten.
+- E160/E163: Während des Nachweises liegt unter `<zone_data_dir>/.dnsmanager-recovery` (0700, Agent) ein Journal mit
+  Sicherungen. Nach einem Abbruch stellt der nächste schreibende Aufruf (`zone_sync`, `conf_sync`, `zone_cleanup`,
+  `system/control reload`; in jedem Modus) den Zustand wieder her bzw. schließt die Entfernung ab. Ist der Zustand nicht
+  eindeutig, lehnen diese Aufrufe mit 500 `cleanup_recovery_failed` ab und ändern nichts; dann Bereich und Dateien prüfen
+  (Sicherungen: Kopfzeile, JSON, Originalinhalt) und den Bereich erst nach Klärung entfernen. Betriebsgrenze: Ein Reload
+  oder Neustart von BIND außerhalb des Agenten, während ein Sentinel gesetzt ist, scheitert, wenn die Datei noch
+  eingebunden ist – dann einen schreibenden Agent-Aufruf auslösen.
 - `unknown` mit `control_zone_missing` bzw. `control_zone_own_acl`: Kontrollzone nach Abschnitt 8 einrichten.
 - Ein `unknown` ist kein Fehler des Cleanups; Dateien und `zones.conf` sind wie in `zones[].conf`/`file` angegeben
   geändert. Der nächste Cleanup prüft erneut; das Monitoring prüft nur zugewiesene Zonen (`zone_verify`, Abschnitt 8b).
