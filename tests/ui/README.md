@@ -146,6 +146,18 @@ Im Modus `serve` liefert der Router zusätzlich die Testseiten aus `tests/ui/sho
 - **Golden:** `run.sh compare <SHA> baseline/golden-1e37515.json baseline/exceptions-u4ui.json`.
 - **Aufnahmen:** `screenshots.ps1 -Only u4-records,…` (Einträge `u4-*`).
 
+## Zonennamen ohne abschließenden Punkt (E158, Paket E128)
+
+- **`zone_name_e158.php`** (läuft in `run.sh matrix`, sobald `validators.php` den Schlüssel `ERR_ZONE_NAME_TRAILING_DOT`
+  enthält): V1 Neuanlage mit abschließendem Punkt abgelehnt ohne Änderung; V1b/V1c Reverse-Präfix (IPv4/IPv6) mit
+  abschließendem Punkt über das Formular abgelehnt; V2 Großbuchstaben weiter zulässig; V3
+  Altbestand mit Punkt (direkt in der Datenbank) in Liste und Formular erreichbar und ohne Namensänderung bearbeitbar;
+  V4 Sprachschlüssel de/en/es; V5 Validator direkt (Neuanlage gegenüber Bearbeitung).
+- **Golden:** neue Fall-ID `zone/add_admin_trailing_dot` (Neuanlage `punkt.u0.test.` ⇒ Fehlertoast, keine Änderung).
+  Gegen eine Basis ohne E158, aufgezeichnet mit diesem Harness (dort wird die Zone angelegt):
+  `run.sh compare <SHA> <basis.json> baseline/exceptions-e158.json` – die Abweichung in `db`, `location`, `log` und
+  `toasts` dieses Falls ist beabsichtigt (E158) und je Fall-ID freigegeben.
+
 ## CSP Report-Only (U2)
 
 `UIG_CSP_REPORT_ONLY=1 MAX_MINUTES=30 bash run.sh serve <App-SHA>` aktiviert `CSP_REPORT_ONLY` **ausschließlich in der

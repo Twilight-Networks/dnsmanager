@@ -9,6 +9,7 @@ require_once __DIR__ . '/../../../config/api_config.php';
 require_once __DIR__ . '/../../../inc/auth.php';
 require_once __DIR__ . '/../../../inc/bind_utils.php';
 require_once __DIR__ . '/../../../inc/file_utils.php';
+require_once __DIR__ . '/../../../inc/cleanup_recovery.php';
 require_once __DIR__ . '/../../../inc/response.php';
 
 // === Konfiguration laden und Token prüfen ===
@@ -29,6 +30,15 @@ if ($action === 'reload-bind') {
             fclose($lockHandle);
         }
         sendJsonResponse(500, ['status' => 'error', 'message' => 'Fehler beim Erwerben des Sperrmechanismus für den BIND-Reload']);
+    }
+
+    // E163: unterbrochenen Zonen-Cleanup vor dem Reload wiederherstellen bzw. abschließen (setzt ext-posix voraus; ohne
+    // posix bleibt es beim Preflight, der einen eingebundenen Sentinel ablehnt)
+    if (agentPosixAvailable()) {
+        agentCleanupRecoverOrFail($config, false, static function () use ($lockHandle): void {
+            flock($lockHandle, LOCK_UN);
+            fclose($lockHandle);
+        });
     }
 
     // Verbindlicher named-checkconf-Preflight: bei Fehler kein Reload

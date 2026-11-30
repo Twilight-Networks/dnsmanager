@@ -140,6 +140,7 @@ php tests/agent/as2b_pure_test.php <Checkout> [Gruppen]
 | DL, DR | Entscheidungsmatrizen `conf_sync` und Cleanup (SERVFAIL, Timeout und Unbestimmtes nie positiv; `absent` nur mit Reload-Erfolg, K = nein und not_auth) |
 | F | Endergebnis nach R3/R4 (letzte vollständige Runde; unvollständige Runde ersetzt sie nicht; `still_served` bei K = ja nie aus Runde 1) |
 | N | Zonennamen aus dem Konfigurationsnachweis (eindeutig, Großbuchstaben, Punkt am Ende, fremder Pfad, unbestimmbar) |
+| E | E128: `dnsIsManagedPathOf`, K mit dem Pfad der Anfrage (Großbuchstaben, Punkt, beides; abweichende Schreibweise, fremde Zone, fremdes Verzeichnis, doppelter Eintrag), Namen verwaister Dateien (aufgelöst, abweichend, zwei Anweisungen auf dieselbe Datei, fremde Zone), verwaltete Kontrollzone in anderer Schreibweise (E01–E21); Review: Klassen CH/HS mit derselben Datei, eindeutige IN-Zuordnung, mehrere abschließende Punkte, ungültige Pfadidentität einer nicht konfigurierten Zone (E22–E28); Nachreview E159: Referenzzählung, nicht auflösbare `file`-Pfade (`..`, `.`, `//`, relativ ohne `directory`) ⇒ unvollständig, Entfernungsnachweis `verifyRemovalDecide` (E29–E38); E160–E164: vollständiger Vergleich ohne Maskierung (ACL, Key, Logging, Geheimnis gleicher Länge, Zonenoption, Reihenfolge), Sentinel-Zuordnung, Dateiidentität, Anweisungstexte (E39–E45), relativer `file`-Pfad gegen `directory` (E46), nicht auflösbare `journal`-Pfade (E47/E48) |
 | C | Kontrollzonen-Speicher: eine Abfrage je Runde für mehrere Zonen, neue Runde bzw. anderer Nachweis ⇒ neue Abfrage, ohne Speicher wie bisher; `control_queries` zählt nur tatsächlich gestartete dig-Prozesse der Kontrollabfrage (Kontrollzone fehlt, eigene ACL, verwaltet bzw. nicht prüfbar ⇒ keine Abfrage, 0; Prozess wegen der Frist nicht gestartet ⇒ 0; gestartet mit Zeitüberschreitung ⇒ 1) |
 | S | Abschnittsfrist in `proc.php` (Prozessabbruch, Verschachtelung, Wiederherstellung, nie über TW) |
 | L | Abläufe `verifyLoaded()`/`verifyRemoved()` mit Antwortfolgen (mehrere Runden, R4, K vorübergehend, kein Übertrag über Runden, Reload gescheitert) |
@@ -149,28 +150,52 @@ php tests/agent/as2b_pure_test.php <Checkout> [Gruppen]
 aus `as2a_test.py`; Testzonen `*.as2b.test`/`*.as2b-solo.test`; Sicherung unter `/root/as2b-test-<Zeit>/`):
 
 ```bash
-python3 tests/agent/as2b_test.py --src <Checkout des Prüfstands> --out <Ergebnisse> [--groups VNRBM]
+python3 tests/agent/as2b_test.py --src <Checkout des Prüfstands> --out <Ergebnisse> [--groups VNREBM]
 ```
 
 | Gruppe | Inhalt |
 |---|---|
 | V | `conf_sync` ⇒ `verified`: neue Zone, Änderung, Unterzone, Zone mit 300 000 RR (nach Ladeabschluss), nach abgelehntem `zone_sync` (gegen die verwaltete Datei), `observe`; Antwortvertrag und Klassifizierung unverändert |
-| N | ohne positiven Nachweis: Datei ungültig bzw. fehlt, andere Serial (`serial_differs` am Fensterende), SERVFAIL, K strukturell, DNS blockiert, Reload gescheitert (keine Abfrage), Großbuchstaben |
-| R | Cleanup: `absent` ohne/mit Elternzone (eine Runde, eine Kontrollabfrage), große Zone, Zone weiter konfiguriert, Reload gescheitert (`still_served`, nie `absent`), Kontrollzone fehlt (keine Kontrollabfrage gezählt), Großbuchstaben, DNS blockiert, 30 Zonen mit gemeinsamem Fenster |
+| N | ohne positiven Nachweis: Datei ungültig bzw. fehlt, andere Serial (`serial_differs` am Fensterende), SERVFAIL, K strukturell, DNS blockiert, Reload gescheitert (keine Abfrage), abweichende Schreibweise der verwalteten Datei (N08, seit E128) |
+| E | E128: je Namensform (Großbuchstaben, abschließender Punkt, beides, Reverse mit Großbuchstaben) Erst- und Folgeveröffentlichung über `zone_sync` (enforce, observe), `conf_sync` und `zone_verify` ⇒ `verified`; abweichende Schreibweise der Anfrage und `x.test`/`x.test.` weiter fail-closed (503 `served_state_unknown`, `conf_sync` abgewiesen); unzulässiger Name 400; Cleanup löst die Namen auf ⇒ `absent`; E10–E13 (E159): nicht eindeutig zugeordnet, gemischt, nicht eingebunden mit fremder Anweisung, weitere Anweisung der Klasse CH ⇒ nichts entfernt (409 `orphan_unresolved` bzw. `cleanup_incomplete`); E14: nicht eingebunden und nicht referenziert ⇒ entfernt (Regel b); E15: eingebundene `.conf` ohne Anweisung, fremde Anweisung nutzt `db.<base>` ⇒ nichts entfernt, `zones.conf` wiederhergestellt; E16: gemischt, Include-Liste = bisherige ohne den entfernten, keine Neueinbindung; E17: fremde Anweisungen mit `file`-Pfad über `..` bzw. `/./` (von BIND geladen) ⇒ nichts entfernt; E18–E28 (E160–E164): verschachtelter Include, Include außerhalb von zones.conf, Glob ⇒ `orphan_still_included`; weitere Anweisung, Geheimnis gleicher Länge ⇒ `config_change_unexpected`; Symlink, Hardlink ⇒ `file_identity_shared`; fremder Eigentümer ⇒ `orphan_file_unsupported`; gemischt mit Runde 2; Glob über den Wiederherstellungsbereich; Wiederherstellung am Endpunkt (vor/nach dem Festschreibpunkt, Modus off, Konflikt); E29 relativer `file`-Pfad über Symlink ⇒ `file_identity_shared`; E30 Symlink am Kandidatenpfad ⇒ `orphan_file_unsupported`, Ziel unverändert |
+| R | Cleanup: `absent` ohne/mit Elternzone (eine Runde, eine Kontrollabfrage), große Zone, Zone weiter konfiguriert, Reload gescheitert (`still_served`, nie `absent`), Kontrollzone fehlt (keine Kontrollabfrage gezählt), abweichende Schreibweise ⇒ `zone_name_unresolved` (R06, seit E128; vorher Großbuchstaben), DNS blockiert, 30 Zonen mit gemeinsamem Fenster |
 | B | Zeitbudget: Restzeit beim Sperrerwerb knapp unter/über 20 s (Sperre extern gehalten), größter Verbrauch des Vorabnachweises, hängender Vorabnachweis, späte Sperre mit blockiertem DNS, Sperre während der Nachverifikation gehalten; B99 jeder Aufruf < 25 s |
-| M | Mutationsproben MV01–MV19; je Mutation das zugeordnete Live-Szenario und die zugeordneten reinen Gruppen gegen die mutierte Kopie; mindestens ein Fehlschlag erforderlich |
+| M | Mutationsproben MV01–MV41 (E160–E164: MV34 ohne Sentinel, MV35 maskierter Vergleich, MV36 ohne Dateiidentität, MV37 ohne Wiederherstellung am Anfang, MV38 Sicherung ohne Kopfzeile, MV39 Symlink-Prüfung nur am aufgelösten Pfad, MV40 ohne relative `file`-Pfade, MV41 nicht auflösbare `journal`-Pfade als vollständig; E128: MV20 K mit normalisiertem Pfad, MV21 Namensauflösung ohne Pfad, MV22 Pfadprüfung entfernt, MV23 Identitätsprüfung entfernt, MV24 Kontrollzone, MV25 Löschen trotz nicht eindeutiger Zuordnung, MV26 Löschen nicht eingebundener Verwaister, MV27 Eindeutigkeit nur über IN, MV28 mehrere abschließende Punkte, MV29 fehlender Nachweis wie „nicht referenziert“, MV30 ohne Herkunftsnachweis, MV31 unvollständige Referenzen als vollständig, MV32 zones.conf aus den behaltenen .conf, MV33 ohne Vergleich der effektiven Konfiguration; MV25/MV26/MV29 schalten den Herkunftsnachweis mit ab, damit die Vorab-Entscheidung isoliert geprüft wird; MV09 an E156 angepasst); je Mutation das zugeordnete Live-Szenario und die zugeordneten reinen Gruppen gegen die mutierte Kopie; mindestens ein Fehlschlag erforderlich |
 | Z | Rückbau wie AS2a (Z01–Z08) |
 
 **AS1-Regression** gegen den AS2b-Prüfstand: wie AS2a, zusätzlich werden die AS2b-Einstiegspunkte (`agentVerifyLoaded`,
-`agentCleanupNames`, `agentVerifyRemoved`) in der Kopie durch „unknown ohne Abfrage“ ersetzt:
+`agentCleanupNames`, `agentVerifyRemoved`) in der Kopie ersetzt („unknown ohne Abfrage“; seit E159 bildet der Ersatz von
+`agentCleanupNames` den Nachweis der Sandbox nach: eingebundene `.conf` ⇒ Name, nicht eingebundene ⇒ unreferenziert;
+`agentRemovalProof` meldet „bestätigt“, da der Entfernungsnachweis den echten BIND voraussetzt; Journal, Sicherungen,
+Sentinels, Festschreibpunkt und Wiederherstellung (E160/E163) laufen dagegen unverändert: Nach jedem Abbruch bzw. Fehler
+führt der Harness die Wiederherstellung wie der nächste Agent-Aufruf aus (`e160_recover_cli.php`) und verlangt in
+observe/enforce einen eindeutigen alten oder neuen Zustand; Gruppe R bricht die Wiederherstellung selbst an jedem
+Systemaufruf ab; Gruppe S prüft mit `--e160` den Verzeichnis-fsync der zones.conf vor dem Festschreibpunkt; Mutationen
+M30 ohne Festschreibpunkt, M31 Rückführung ohne zones.conf, M32 ohne Verzeichnis-fsync vor dem Festschreibpunkt, M33
+Wiederaufnahme ohne dauerhafte Bestätigung des Festschreibpunkts; Gruppe R prüft dazu einen scheiternden Verzeichnis-fsync
+des Journals bei der Wiederaufnahme).
+`as2a_as1_regression.sh` ersetzt nur `agentPreTransferGate`; gegen einen Stand ab E159 behält deren Cleanup in der
+Sandbox ohne BIND alle Verwaisten – für AS2b-Stände ist `as2b_as1_regression.sh` maßgeblich:
 
 ```bash
-bash tests/agent/as2b_as1_regression.sh <Prüfstand> <Referenz-Checkout Basis> <Ergebnisse> [FSICLXGM]
+bash tests/agent/as2b_as1_regression.sh <Prüfstand> <Referenz-Checkout Basis> <Ergebnisse> [FSICRLXGM]
 ```
 
 Die AS2a-Live-Suite läuft unverändert gegen den AS2b-Prüfstand (`--ref` = Basis-Commit für den `off`-Vergleich G). Für die
 AS1-Gruppe G (und die darüber erkannten Mutationen M15/M29) muss die Referenz ein Stand **vor** E118 sein (fehlender
 `fencing_mode` = `off`, z. B. `81ccd70`); mit einer Referenz ab E118 weicht bereits der Referenzlauf ab.
+
+**E160/E163-Funktionstest** ohne BIND (Temp-Verzeichnis, root): Beginn und Voraussetzungen, jeder Zwischenzustand vor und
+nach dem Festschreibpunkt, Idempotenz, erneuter Abbruch, Konflikte (fail-closed ohne Änderung), Rechte und Gruppe, Format
+der Hilfsdateien, Symlink am Kandidatenpfad, Basisname `zones`, zones.conf nicht im festgeschriebenen Stand (R01–R30):
+
+```bash
+php tests/agent/e160_recovery_test.php <Checkout>
+```
+
+Testhilfen (kein Bestandteil des Agenten): `e160_recover_cli.php` führt die Wiederherstellung eines Agent-Baums unter
+der Agent-Sperre aus (AS1-Harness, Live-Rückbau), `e160_crash_state.php` stellt den Zustand eines abgebrochenen Cleanups
+vor bzw. nach dem Festschreibpunkt her (Live-Tests E28, MV37).
 
 **Stufentest** über den installierten Core (`as2b_stage.php`, als www-data auf dem Core-System):
 

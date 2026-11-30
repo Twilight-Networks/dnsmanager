@@ -110,6 +110,8 @@ submit('auth/logout_post', 'admin', 'pages/dashboard.php', 'logout.php', [], [])
 
 // Zonen
 submit('zone/add_admin', 'admin', 'pages/zones.php?add_new=1', 'actions/zone_add.php', ['type' => 'forward', 'zone_prefix' => 'neu.u0.test', 'soa_mail' => 'hostmaster.neu.u0.test.', 'server_ids' => ['1', '2'], 'master_server_id' => '1', 'description' => 'U0']);
+// E158 (Paket E128): neuer Zonenname mit abschließendem Punkt ⇒ abgelehnt (beabsichtigte neue Fall-ID gegenüber der Basis)
+submit('zone/add_admin_trailing_dot', 'admin', 'pages/zones.php?add_new=1', 'actions/zone_add.php', ['type' => 'forward', 'zone_prefix' => 'punkt.u0.test.', 'soa_mail' => 'hostmaster.punkt.u0.test.', 'server_ids' => ['1', '2'], 'master_server_id' => '1', 'description' => 'E158']);
 submit('zone/add_zoneadmin_denied', 'zoneadmin', 'pages/zones.php', 'actions/zone_add.php', [], ['type' => 'forward', 'zone_prefix' => 'neu.u0.test']);
 submit('zone/update_admin', 'admin', 'pages/zones.php?edit_id=1', 'actions/zone_update.php', ['ttl' => '7200'], null, 'editForm_1');
 submit('zone/update_zoneadmin_own', 'zoneadmin', 'pages/zones.php?edit_id=1', 'actions/zone_update.php', ['ttl' => '7200'], null, 'editForm_1');

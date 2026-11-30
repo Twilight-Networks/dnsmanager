@@ -574,6 +574,7 @@ return [
     // Zone validation errors
     'ERR_ZONE_EMPTY'              => 'Zone name must not be empty.',
     'ERR_ZONE_NAME_INVALID'       => 'Invalid zone name.',
+    'ERR_ZONE_NAME_TRAILING_DOT'  => 'The zone name must not end with a dot.',
     'ERR_ZONE_PREFIX_LENGTH'      => 'Prefix length for reverse zones must be between 8 and 128.',
     'ERR_ZONE_SOA_MAIL'           => 'Invalid administrator address (SOA mail).',
     'ERR_ZONE_SOA_NS'             => 'Invalid primary name server (SOA NS).',

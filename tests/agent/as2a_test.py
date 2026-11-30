@@ -482,6 +482,10 @@ def restore(state):
                     os.unlink(p)
     if os.path.isdir(INCDIR):
         shutil.rmtree(INCDIR)
+    # E160: Wiederherstellungsbereich bzw. Testverzeichnis eines abgebrochenen Laufs (Verzeichnisse, nicht in der Sicherung)
+    for d in (f'{ZONES}/.dnsmanager-recovery', f'{ZONES}/.dnsmanager-e160x'):
+        if os.path.isdir(d) and not os.path.islink(d):
+            shutil.rmtree(d)
     for p, (mode, uid, gid) in state['perms'].items():
         if os.path.lexists(p) and p.startswith(BIND) and not os.path.islink(p):
             os.chmod(p, int(mode, 8) & 0o7777)
@@ -534,6 +538,11 @@ def reset_testzones(agent, state):
     for fn in os.listdir(CONFDIR):
         if 'as2a' in fn:
             os.unlink(os.path.join(CONFDIR, fn))
+    # E128 (E159): Bei unbestimmbarem Konfigurationsnachweis (z. B. NZD aus K/M04) behält der Cleanup des Agenten alle
+    # Verwaisten; zones.conf deshalb wie in as2b_test.py aus den verbliebenen .conf-Dateien neu schreiben
+    inc = sorted(f for f in os.listdir(CONFDIR) if f.endswith('.conf'))
+    with open(ZONESCONF, 'w') as f:
+        f.write('\n'.join(f'include "{CONFDIR}/{x}";' for x in inc) + '\n')
     rndc_reload()
     return r
 

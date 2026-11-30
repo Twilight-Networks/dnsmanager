@@ -189,13 +189,15 @@ function dnsAuthoritativeSoa(array $r, string $zone): ?int {
 /**
  * Zerlegt die Ausgabe von named-checkconf -px in Anweisungen der obersten Ebene.
  *
- * @return array{ok: bool, options: array<string, string[]>, zones: array<int, array>, top: string[]}
+ * @return array{ok: bool, options: array<string, string[]>, zones: array<int, array>, top: string[], stmts: array<int, array>}
  *         options: Schlüsselwort ⇒ Werte (erste Ebene des options-Blocks)
  *         zones: [name (normalisiert), Klasse, Optionen (Schlüsselwort ⇒ Werte)]
  *         top: Schlüsselwörter aller Anweisungen der obersten Ebene
+ *         stmts (E161): je Anweisung der obersten Ebene ['kind' => …, 'zone' => Index in zones bzw. null, 'text' => …] –
+ *         vollständiger Text; aus named-checkconf -p (ohne -x) einschließlich Geheimnissen, nur im Speicher verwenden
  */
 function dnsParseCheckconf(string $px): array {
-    $res = ['ok' => false, 'options' => [], 'zones' => [], 'top' => []];
+    $res = ['ok' => false, 'options' => [], 'zones' => [], 'top' => [], 'stmts' => []];
     $depth = 0;
     $stmt = null;   // ['kind' => …, 'name' => …, 'class' => …, 'opts' => []]
     foreach (preg_split('/\r?\n/', $px) as $line) {
@@ -211,7 +213,7 @@ function dnsParseCheckconf(string $px): array {
                 return $res;
             }
             $res['top'][] = $m[1];
-            $stmt = ['kind' => $m[1], 'name' => null, 'class' => 'IN', 'opts' => []];
+            $stmt = ['kind' => $m[1], 'name' => null, 'class' => 'IN', 'opts' => [], 'text' => ''];
             if ($m[1] === 'zone') {
                 if (preg_match('/^zone "((?:[^"\\\\]|\\\\.)*)"(?: ([A-Za-z]+))? \{$/', $line, $z) !== 1) {
                     return $res;
@@ -230,16 +232,22 @@ function dnsParseCheckconf(string $px): array {
                 $stmt['opts'][$o[1]][] = $val;
             }
         }
+        if ($stmt !== null) {
+            $stmt['text'] .= $line . "\n";
+        }
         $depth += $open - $close;
         if ($depth < 0) {
             return $res;
         }
         if ($depth === 0 && $stmt !== null) {
+            $zi = null;
             if ($stmt['kind'] === 'options') {
                 $res['options'] = $stmt['opts'];
             } elseif ($stmt['kind'] === 'zone') {
+                $zi = count($res['zones']);
                 $res['zones'][] = [$stmt['name'] === '.' ? '' : dnsNormName($stmt['name']), $stmt['class'], $stmt['opts']];
             }
+            $res['stmts'][] = ['kind' => $stmt['kind'], 'zone' => $zi, 'text' => $stmt['text']];
             $stmt = null;
         }
     }
@@ -275,16 +283,24 @@ function dnsResolveConfPath(string $path, ?string $directory): ?string {
 /**
  * Globaler Konfigurationsnachweis (einmal je Anfrage ermittelt).
  *
- * @return array{state: string, reason: ?string, list: array, zones: array, directory: ?string}
+ * E161: Mit $unmasked läuft named-checkconf -p ohne -x; das Ergebnis enthält dann zusätzlich stmts (vollständiger Text
+ * aller Anweisungen einschließlich Geheimnissen) und wird nicht zwischengespeichert. Nur der Cleanup verwendet das; die
+ * Ausgabe wird nie protokolliert oder zurückgegeben (Gründe sind feste Kennungen).
+ *
+ * @return array{state: string, reason: ?string, list: array, zones: array, directory: ?string, stmts?: array}
  *         state: ok | undeterminable; list: Zeilen von -l als [name, Klasse, View, Typ]
  */
-function dnsConfigProof(array $config, bool $refresh = false): array {
+function dnsConfigProof(array $config, bool $refresh = false, bool $unmasked = false): array {
     static $cache = null;
-    if ($cache !== null && !$refresh) {
+    if ($cache !== null && !$refresh && !$unmasked) {
         return $cache;
     }
-    $fail = static function (string $reason) use (&$cache): array {
-        return $cache = ['state' => 'undeterminable', 'reason' => $reason, 'list' => [], 'zones' => [], 'directory' => null];
+    $fail = static function (string $reason) use (&$cache, $unmasked): array {
+        $r = ['state' => 'undeterminable', 'reason' => $reason, 'list' => [], 'zones' => [], 'directory' => null];
+        if (!$unmasked) {
+            $cache = $r;
+        }
+        return $r;
     };
 
     $checkconf = (string)($config['bind_named_checkconf'] ?? '/usr/bin/named-checkconf');
@@ -310,7 +326,7 @@ function dnsConfigProof(array $config, bool $refresh = false): array {
         $list[] = [$name, strtoupper($p[1]), $p[2], strtolower($p[3])];
     }
 
-    $x = agentRunProcess([$checkconf, '-p', '-x', $conf], AGENT_CAP_CHECKCONF);
+    $x = agentRunProcess($unmasked ? [$checkconf, '-p', $conf] : [$checkconf, '-p', '-x', $conf], AGENT_CAP_CHECKCONF);
     if ($x['status'] !== 'ok' || $x['exit_code'] !== 0) {
         return $fail('checkconf_print_' . ($x['status'] === 'ok' ? 'rc' : $x['status']));
     }
@@ -381,7 +397,12 @@ function dnsConfigProof(array $config, bool $refresh = false): array {
         return $fail('zone_count_mismatch');
     }
 
-    return $cache = ['state' => 'ok', 'reason' => null, 'list' => $list, 'zones' => $px['zones'], 'directory' => $directory];
+    $r = ['state' => 'ok', 'reason' => null, 'list' => $list, 'zones' => $px['zones'], 'directory' => $directory];
+    if ($unmasked) {
+        return $r + ['stmts' => $px['stmts']];
+    }
+
+    return $cache = $r;
 }
 
 /** Verwalteter Pfad der Zonendatei (wie zone_sync). */
@@ -390,13 +411,37 @@ function dnsManagedZonePath(array $config, string $zoneName): string {
 }
 
 /**
+ * E128 (E154): Ist $path ein verwalteter Pfad derselben Zone in irgendeiner Schreibweise? Das heißt: unmittelbar in
+ * zone_data_dir, Dateiname db.<X> und dnsNormName(X) = $zone (Großbuchstaben bzw. genau EIN abschließender Punkt in X
+ * zulässig; mehrere abschließende Punkte sind keine Schreibweise derselben Zone – Review E128, Punkt 4; dnsNormName()
+ * selbst bleibt unverändert). Reiner Zeichenkettenvergleich ohne Dateisystemzugriff.
+ */
+function dnsIsManagedPathOf(array $config, string $path, string $zone): bool {
+    $base = basename($path);
+    $x = substr($base, 3);
+
+    return dirname($path) === rtrim((string)$config['zone_data_dir'], '/') && str_starts_with($base, 'db.')
+        && !str_ends_with($x, '..') && dnsNormName($x) === $zone;
+}
+
+/**
  * K für eine Zone.
+ *
+ * E128 (E154): $managedPath ist der verwaltete Pfad, den der Aufrufer in derselben Prüfsequenz verwendet (aus der
+ * Schreibweise der Anfrage bzw. des verwaisten Basisnamens). Er muss ein verwalteter Pfad derselben Zone sein
+ * (dnsIsManagedPathOf), sonst zone_file_mismatch; ohne Angabe gilt wie bisher der Pfad aus dem normalisierten Namen.
+ * Die übrigen Bedingungen (genau ein Eintrag und eine Anweisung, Typ, Optionen, Verzeichnis) bleiben unverändert.
  *
  * @return array{state: string, reason: ?string, ancestor: ?string}  state: yes | no | undeterminable
  */
-function dnsZoneConfigState(array $config, string $zone, array $proof): array {
+function dnsZoneConfigState(array $config, string $zone, array $proof, ?string $managedPath = null): array {
     if ($proof['state'] !== 'ok') {
         return ['state' => 'undeterminable', 'reason' => $proof['reason'], 'ancestor' => null];
+    }
+    // E128 (E154, Review Punkt 4): ein übergebener Pfad muss ein verwalteter Pfad derselben Zone sein – geprüft vor der
+    // Auswertung der Einträge, damit auch eine (noch) nicht konfigurierte Zone mit ungültiger Pfadidentität fail-closed ist
+    if ($managedPath !== null && !dnsIsManagedPathOf($config, $managedPath, $zone)) {
+        return ['state' => 'undeterminable', 'reason' => 'zone_file_mismatch', 'ancestor' => null];
     }
     $ancestor = null;
     $entries = [];
@@ -428,7 +473,7 @@ function dnsZoneConfigState(array $config, string $zone, array $proof): array {
         return $u('zone_options_unsupported');
     }
     $file = dnsResolveConfPath((string)$opts['file'][0], $proof['directory']);
-    $managed = dnsManagedZonePath($config, $zone);
+    $managed = $managedPath ?? dnsManagedZonePath($config, $zone);
     $realDir = realpath(dirname($managed));
     if ($file === null || $file !== $managed || $realDir === false || realpath(dirname($file)) !== $realDir) {
         return $u('zone_file_mismatch');
@@ -468,12 +513,32 @@ function dnsControlZoneState(array $config, array $proof): array {
     }
     $confState = pathState(rtrim((string)$config['zone_conf_dir'], '/') . '/' . safeZoneName($zone) . '.conf');
     $file = dnsResolveConfPath((string)($stmts[0][2]['file'][0] ?? ''), $proof['directory']);
-    if ($confState !== 'absent' || $file === null || $file === dnsManagedZonePath($config, $zone)) {
+    if ($confState !== 'absent' || $file === null || $file === dnsManagedZonePath($config, $zone)
+        || dnsIsManagedPathOf($config, $file, $zone) || dnsManagedConfOf($config, $zone)) {
+        // E128 (E157): verwaltet auch in anderer Schreibweise (Datei db.<X> bzw. <X>.conf mit dnsNormName(X) = Zone)
         return ['state' => 'managed', 'zone' => $zone];
     }
     $r = dnsQuery($config, $zone);
 
     return ['state' => dnsAuthoritativeSoa($r, $zone) !== null ? 'ok' : 'not_served', 'zone' => $zone, 'queried' => $r['started'] === true];
+}
+
+/**
+ * E128 (E157): Liegt im Konfigurationsverzeichnis eine verwaltete <X>.conf derselben Zone (dnsNormName(X) = $zone)?
+ * Nicht lesbares Verzeichnis ⇒ true (fail-closed: die Zone gilt dann als möglicherweise verwaltet).
+ */
+function dnsManagedConfOf(array $config, string $zone): bool {
+    $names = @scandir(rtrim((string)$config['zone_conf_dir'], '/'));
+    if ($names === false) {
+        return true;
+    }
+    foreach ($names as $n) {
+        if (str_ends_with($n, '.conf') && dnsNormName(substr($n, 0, -5)) === $zone) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 /**
@@ -624,8 +689,9 @@ function dnsPreTransferCheck(array $config, string $mode, string $zoneName, int 
     $path = dnsManagedZonePath($config, $zoneName);
     $f = dnsZoneFileState($config, $zoneName, $path);
     $proof = dnsConfigProof($config);
+    // E128 (E155): K prüft gegen denselben verwalteten Pfad wie der Dateizustand (Schreibweise der Anfrage)
     $k = $zone === null ? ['state' => 'undeterminable', 'reason' => 'zone_name_invalid', 'ancestor' => null]
-        : dnsZoneConfigState($config, $zone, $proof);
+        : dnsZoneConfigState($config, $zone, $proof, $path);
     $d = ($zone === null || $f['state'] === 'unreadable' || $k['state'] === 'undeterminable')
         ? ['state' => 'unknown', 'serial' => null, 'reason' => 'not_queried', 'rcode' => null, 'control' => null]
         : dnsServedState($config, $zone, $k, $proof);

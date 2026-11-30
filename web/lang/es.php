@@ -574,6 +574,7 @@ return [
     // Zone validation errors
     'ERR_ZONE_EMPTY'              => 'El nombre de la zona no debe estar vacío.',
     'ERR_ZONE_NAME_INVALID'       => 'Nombre de zona no válido.',
+    'ERR_ZONE_NAME_TRAILING_DOT'  => 'El nombre de la zona no debe terminar con un punto.',
     'ERR_ZONE_PREFIX_LENGTH'      => 'La longitud del prefijo para zonas reversas debe estar entre 8 y 128.',
     'ERR_ZONE_SOA_MAIL'           => 'Dirección de administrador no válida (correo SOA).',
     'ERR_ZONE_SOA_NS'             => 'Servidor de nombres primario no válido (SOA NS).',

@@ -279,6 +279,13 @@ function validateZoneInput(array $input, bool $requirePrefix = true): array
         if (!preg_match('/^[a-zA-Z0-9._\-]+$/', str_replace(['.in-addr.arpa', '.ip6.arpa'], '', $name))) {
             $errors[] = 'ERR_ZONE_NAME_INVALID';
         }
+
+        // E158: neue Zonennamen ohne abschließenden Punkt (kanonische Form; vermeidet x.test neben x.test.). Nur bei der
+        // Neuanlage ($requirePrefix); Bearbeitungen bestehender Zonen prüfen den unveränderlichen Namen nicht. Geprüft wird
+        // die Eingabe (bei Reverse-Zonen das Präfix vor dem Suffix, z. B. „10.10.“) und der Gesamtname.
+        if (str_ends_with($prefix, '.') || str_ends_with($name, '.')) {
+            $errors[] = 'ERR_ZONE_NAME_TRAILING_DOT';
+        }
     }
 
     if ($type === 'reverse') {

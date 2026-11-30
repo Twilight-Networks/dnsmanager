@@ -574,6 +574,7 @@ return [
     // Zonen-Validierungsfehler
     'ERR_ZONE_EMPTY'              => 'Zonenname darf nicht leer sein.',
     'ERR_ZONE_NAME_INVALID'       => 'Ungültiger Zonenname.',
+    'ERR_ZONE_NAME_TRAILING_DOT'  => 'Der Zonenname darf nicht mit einem Punkt enden.',
     'ERR_ZONE_PREFIX_LENGTH'      => 'Prefix-Length für Reverse-Zonen muss zwischen 8 und 128 liegen.',
     'ERR_ZONE_SOA_MAIL'           => 'Ungültige Administrator-Adresse (SOA Mail).',
     'ERR_ZONE_SOA_NS'             => 'Ungültiger primärer Nameserver (SOA NS).',
