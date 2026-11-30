@@ -1405,7 +1405,7 @@ MUTATIONS = [
      "        return 'invalid';   // E118: fehlender Schlüssel ⇒ Fehlkonfiguration, nie stillschweigend off",
      "        return 'off';", 'FG'),
     # E160/E163 (nur as2b-Variante, dort laufen Journal und Wiederherstellung)
-    ('M30 Cleanup ohne Festschreibpunkt (E160)', 'api/v1/zones/zone_cleanup.php', "    $commit = cleanupCommit($txn, array_keys($candidates));",
+    ('M30 Cleanup ohne Festschreibpunkt (E160)', 'api/v1/zones/zone_cleanup.php', "    $commit = cleanupCommit($txn, array_keys($candidates), $zonesConfPath);",
      "    $commit = 'ok';", 'C', 'zone_cleanup'),
     ('M32 Festschreibpunkt ohne Verzeichnis-fsync der zones.conf (Review E160)', 'inc/cleanup_recovery.php',
      "    $dirs = [dirname($zonesConfPath) => true];", "    $dirs = [];", 'S', 'zone_cleanup'),
