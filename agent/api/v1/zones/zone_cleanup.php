@@ -265,7 +265,8 @@ if ($as2) {
 $respondRetained = static function () use (&$retained, $orphanConfFiles, $verifyNames, $releaseLock): void {
     $zoneResults = [];
     foreach ($orphanConfFiles as $base => $file) {
-        $zoneResults[] = ['zone' => (string)$base, 'conf' => 'kept', 'file' => 'kept',
+        // E99: nicht prüfbare Zonendatei bleibt "unknown" (wie bisher), sonst unverändert "kept"
+        $zoneResults[] = ['zone' => (string)$base, 'conf' => 'kept', 'file' => ($retained[$base] ?? null) === 'zone_file_unverifiable' ? 'unknown' : 'kept',
             'name' => $verifyNames['names'][(string)$base]['name'] ?? null, 'served' => 'unknown', 'served_reason' => $retained[$base] ?? 'zone_name_unresolved'];
     }
     $releaseLock();
@@ -502,6 +503,14 @@ $zoneResults = [];   // AS2a: Ergebnis je Zone (conf/file: removed | absent | ke
 foreach ($orphanConfFiles as $base => $confFile) {
     $zoneFile = "$zoneDir/db.$base";
     $zr = ['zone' => $base, 'conf' => 'kept', 'file' => 'kept'];
+    if (isset($retained[$base]) && $retained[$base] === 'zone_file_unverifiable') {
+        // E99 (Vertrag wie bisher): Zonendatei nicht prüfbar ⇒ .conf bleibt Marker, Ergebnis unknown; E160 prüft das vor
+        // jeder Änderung, es wurde nichts verändert
+        $errors[] = 'Verwaiste Zonendatei nicht prüfbar: ' . basename($zoneFile);
+        $zr['file'] = 'unknown';
+        $zoneResults[] = $zr;
+        continue;
+    }
     if (isset($retained[$base])) {
         // E128 (E159): nicht eindeutig zugeordnet bzw. nicht eingebunden ⇒ nichts entfernen
         $errors[] = "Verwaiste Zone nicht eindeutig zugeordnet, behalten: $base ({$retained[$base]})";
