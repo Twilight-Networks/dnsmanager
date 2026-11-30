@@ -413,7 +413,8 @@ function verifyZonesNow(array $config, array $candConfs = []): array {
  *     irgendwo eingebunden, auch verschachtelt oder per Glob); sonst alle behalten (E164);
  *   - keine Anweisung (jede Klasse) referenziert db.<base>; alle file-Pfade eindeutig auflösbar; die nachgewiesene Zone
  *     eines Kandidaten nach Regel a ist entfallen;
- *   - keine Pfadangabe verweist direkt, per Symlink oder Hardlink auf .conf bzw. db.<base> (E162);
+ *   - keine Pfadangabe (absolut bzw. relative file-/journal-Pfade nach Auflösung gegen directory) verweist direkt, per
+ *     Symlink oder Hardlink auf .conf bzw. db.<base> (E162);
  *   - E161: alle Anweisungen der obersten Ebene sind textgleich (ohne Maskierung) mit denen vor der Änderung, abzüglich
  *     genau der erwarteten Zonenanweisungen der Kandidaten nach Regel a (Reihenfolge erhalten).
  *
@@ -443,6 +444,18 @@ function verifyRemovalDecide(array $config, array $pre, array $post, array $remo
         $present[$z[1] . ' ' . $z[0]] = true;
     }
     $paths = verifyConfigPaths($post['stmts']);
+    // Review E162: relative file- bzw. journal-Pfade nach Auflösung gegen directory ebenfalls prüfen (unauflösbare machen
+    // die Referenzlage ohnehin unbestimmt)
+    foreach ($post['zones'] as $z) {
+        foreach (['file', 'journal'] as $opt) {
+            foreach ($z[2][$opt] ?? [] as $f) {
+                $r = dnsResolveConfPath((string)$f, $post['directory']);
+                if ($r !== null && !in_array($r, $paths, true)) {
+                    $paths[] = $r;
+                }
+            }
+        }
+    }
     $fail = [];
     foreach ($remove as $base => $name) {
         $base = (string)$base;

@@ -51,7 +51,7 @@ PY
 diff -u "$SRC/agent/inc" "$COPY/agent/inc" > "$OUT.gate.diff" || true
 echo "Ersetzungen: $OUT.gate.diff"
 set +e
-python3 "$SRC/tests/agent/as1_test.py" --src "$COPY" --ref "$REF" --out "$OUT" --groups "$SUITE_GROUPS"
+python3 "$SRC/tests/agent/as1_test.py" --src "$COPY" --ref "$REF" --out "$OUT" --groups "$SUITE_GROUPS" --e160
 rc=$?
 rm -rf "$COPY"
 exit $rc

@@ -20,10 +20,11 @@
 #      Nachreview: Include ohne Herkunftsnachweis (E15), keine Neueinbindung (E16), Pfade mit „..“/„.“ (E17);
 #      E160–E164: verschachtelter Include (E18), Include außerhalb von zones.conf (E19), Glob (E20), weitere Anweisung
 #      (E21), Symlink (E22), Hardlink (E23), fremder Eigentümer (E24), gemischt mit Runde 2 (E25), Glob über den
-#      Wiederherstellungsbereich (E26), Geheimnis gleicher Länge (E27), Wiederherstellung am Endpunkt (E28)
+#      Wiederherstellungsbereich (E26), Geheimnis gleicher Länge (E27), Wiederherstellung am Endpunkt (E28); Review:
+#      relativer file-Pfad (E29), Symlink am Kandidatenpfad (E30)
 #   B  Zeitbudget: Eintrittsschwelle des Vorabnachweises knapp unter/über 20 s, größter Verbrauch, späte Sperre, Sperre
 #      während der Nachverifikation gehalten, jeder Aufruf < 25 s
-#   M  Mutationsproben MV01–MV38 (Live-Szenario und reine Tests gegen die mutierte Kopie)
+#   M  Mutationsproben MV01–MV40 (Live-Szenario und reine Tests gegen die mutierte Kopie)
 #   Z  Rückbau
 #
 # Aufruf (root): as2b_test.py --src <Checkout> --out <Ergebnisverzeichnis> [--groups VNREBM]
@@ -397,6 +398,40 @@ def group_e160(a, state, u):
           and dig(k18)['serial'] == 2, json.dumps([r['status'], j(r, 'code'), j(r, 'effect')]))
     shutil.rmtree(AREA)
     rndc_reload()
+    # E29 (Review E162): fremde Zone mit RELATIVEM file-Pfad (gegen directory) auf einen Symlink zu db.<base>
+    o29 = 'e29rel.as2b-solo.test'
+    zsn(a, o29, 1)
+    a.cs(o29)
+    wait_serial(o29, 1)
+    d = bind_directory()
+    ln29 = os.path.join(d, 'as2a-e29-link')
+    os.symlink(managed(o29), ln29)
+    write_inc([inc_zone('e29ln.as2b-solo.test', 'as2a-e29-link')])
+    rndc_reload()
+    t0 = A.tree_sums()
+    r = a.cl(keep_list(state, [o29, u]))
+    check(G, 'E29 relativer file-Pfad (gegen directory) über Symlink auf db.<base> ⇒ file_identity_shared, nichts verändert',
+          r['status'] == 409 and zr(r).get(o29, {}).get('served_reason') == 'file_identity_shared' and unchanged_since(t0)
+          and os.path.exists(managed(o29)), json.dumps([r['status'], zr(r)]))
+    write_inc([])
+    os.unlink(ln29)
+    rndc_reload()
+    # E30 (Review E162): Kandidatenpfad ist ein Symlink auf eine fremde Datei (Eigentümer Agent) ⇒ Ziel unangetastet
+    o30 = 'e30sym.as2b-solo.test'
+    os.makedirs(A.INCDIR, exist_ok=True)
+    os.chmod(A.INCDIR, 0o755)
+    tgt = f'{A.INCDIR}/e30ziel.conf'
+    with open(tgt, 'w') as fh:
+        fh.write('acl "e30acl" { 192.0.2.30; };\n')
+    shutil.chown(tgt, 'www-data', 'www-data')
+    os.symlink(tgt, f'{CONFDIR}/{o30}.conf')
+    t0 = A.tree_sums()
+    r = a.cl(keep_list(state, [o30, u]))
+    check(G, 'E30 Symlink am Kandidatenpfad (Ziel fremd, Eigentümer Agent) ⇒ orphan_file_unsupported, Ziel und Symlink unverändert',
+          r['status'] == 409 and zr(r).get(o30, {}).get('served_reason') == 'orphan_file_unsupported' and unchanged_since(t0)
+          and os.path.islink(f'{CONFDIR}/{o30}.conf'), json.dumps([r['status'], zr(r)]))
+    os.unlink(f'{CONFDIR}/{o30}.conf')
+    os.unlink(tgt)
 
 
 def norm(name):
@@ -970,6 +1005,10 @@ MUTATIONS = [
     ('MV37 ohne Wiederherstellung am Anfang des Cleanups (E163)', CL, "agentCleanupRecoverOrFail($config, $as2, $releaseLock);", "", 'mv_e163', None),
     ('MV38 Sicherung ohne BIND-ungültige Kopfzeile (E160)', RC, 'CLEANUP_BACKUP_HEAD . "\\n" . json_encode($meta, JSON_UNESCAPED_SLASHES)',
      'json_encode($meta, JSON_UNESCAPED_SLASHES)', None, 'RECOVERY'),
+    ('MV39 Symlink-Prüfung nur am aufgelösten Pfad (Review E162)', RC,
+     "        $so = @lstat($orig);", "        $so = @lstat($path);", 'mv_e162_link', 'RECOVERY'),
+    ('MV40 relative file-Pfade nicht in der Identitätsprüfung (Review E162)', DV,
+     "                if ($r !== null && !in_array($r, $paths, true)) {", "                if (false) {", None, 'E'),
     # E128 (E154–E157)
     ('MV20 K mit dem Pfad aus dem normalisierten Namen (E154/E155)', DS, "    $managed = $managedPath ?? dnsManagedZonePath($config, $zone);",
      "    $managed = dnsManagedZonePath($config, $zone);", 'mv_e128', 'E'),
@@ -1183,6 +1222,25 @@ def mut_scenarios(a, state, name):
             os.unlink(ln)
             rndc_reload()
         check(G, 'e162_symlink', r['status'] == 409 and ok, json.dumps([r['status'], zr(r)]))
+    elif name == 'mv_e162_link':
+        n = 'mlk.as2b-solo.test'
+        os.makedirs(A.INCDIR, exist_ok=True)
+        os.chmod(A.INCDIR, 0o755)
+        tgt = f'{A.INCDIR}/mlk.conf'
+        with open(tgt, 'w') as fh:
+            fh.write('acl "mlk" { 192.0.2.31; };\n')
+        shutil.chown(tgt, 'www-data', 'www-data')
+        os.symlink(tgt, f'{CONFDIR}/{n}.conf')
+        try:
+            r = a.cl(keep_list(state, [n]))
+        finally:
+            ok = os.path.exists(tgt) and os.path.islink(f'{CONFDIR}/{n}.conf')
+            for x in (f'{CONFDIR}/{n}.conf', tgt):
+                if os.path.lexists(x):
+                    os.unlink(x)
+            if os.path.lexists(AREA):
+                recover_as_agent(os.path.join(A.SRC, 'agent'), a.cfg)
+        check(G, 'e162_link', r['status'] == 409 and ok, json.dumps([r['status'], zr(r)]))
     elif name == 'mv_e163':
         n = 'mrc.as2b-solo.test'
         zsn(a, n, 1)

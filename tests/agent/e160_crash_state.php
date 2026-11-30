@@ -33,7 +33,8 @@ $zc = (string)$config['zones_conf_file'];
 $old = file_get_contents($zc);
 $confs = [];
 foreach ($bases as $b) {
-    $confs[$b] = realpath(rtrim((string)$config['zone_conf_dir'], '/') . "/$b.conf");
+    $p = rtrim((string)$config['zone_conf_dir'], '/') . "/$b.conf";
+    $confs[$b] = ['path' => $p, 'real' => realpath($p)];
 }
 $begin = cleanupBegin($config, $confs, $zc, true, $old, fileperms($zc) & 0777);
 if (!$begin['ok'] || $begin['txn'] === null || $begin['retained'] !== []) {
@@ -41,11 +42,12 @@ if (!$begin['ok'] || $begin['txn'] === null || $begin['retained'] !== []) {
     exit(1);
 }
 $txn = $begin['txn'];
-$inc = array_values(array_filter(zonesConfIncludes($old), static fn (string $p): bool => !in_array($p, $confs, true)));
+$reals = array_column($confs, 'real');
+$inc = array_values(array_filter(zonesConfIncludes($old), static fn (string $p): bool => !in_array($p, $reals, true)));
 writeTextFileAtomic($zc, implode("\n", array_map(static fn (string $p): string => 'include "' . $p . '";', $inc)) . "\n");
 syncDirectory(dirname($zc));
 cleanupPlaceSentinels($txn, $bases);
 if ($kind === 'committed') {
-    cleanupCommit($txn, $bases);
+    cleanupCommit($txn, $bases, $zc);
 }
 echo json_encode(['op' => $txn['op']]), "\n";

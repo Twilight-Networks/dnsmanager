@@ -311,9 +311,10 @@ foreach ($orphanConfFiles as $base => $file) {
 // === E160 (observe/enforce): Vorgang beginnen – Voraussetzungen je Kandidat (E162), Sicherungen und Journal dauerhaft ===
 $txn = null;
 if ($as2) {
+    // Review E162: ursprünglicher Pfad der Auflistung (Symlink-Prüfung vor der Auflösung) und realpath
     $confReal = [];
     foreach ($candidates as $base => $name) {
-        $confReal[(string)$base] = $orphanReal[$base];
+        $confReal[(string)$base] = ['path' => $orphanConfFiles[$base], 'real' => $orphanReal[$base]];
     }
     $begin = cleanupBegin($config, $confReal, $zonesConfPath, $zonesConfExisted, $zonesConfExisted ? (string)$oldZonesConf : null, $oldZonesConfPerms);
     foreach ($begin['retained'] as $base => $why) {
@@ -465,7 +466,7 @@ for ($round = 1; ; $round++) {
 // === E160: Festschreibpunkt (Journal committed, dauerhaft) – erst danach wird gelöscht ===
 $applied = null;
 if ($txn !== null) {
-    $commit = cleanupCommit($txn, array_keys($candidates));
+    $commit = cleanupCommit($txn, array_keys($candidates), $zonesConfPath);
     if ($commit === 'unchanged') {
         foreach ($candidates as $base => $name) {
             $retained[$base] = 'recovery_io_failed';

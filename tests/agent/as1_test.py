@@ -53,6 +53,7 @@ SCENARIOS = None      # Einschränkung der Szenarien (Mutationsläufe)
 MOUNT_OPTS = 'noauto_da_alloc,commit=300'
 MODES = ['enforce', 'observe', 'off']   # Modi für I und C (E97: Persistenz- und Integritätssicherung in jedem Modus)
 AREA = '.dnsmanager-recovery'          # E160: Wiederherstellungsbereich des Cleanups (zone_data_dir)
+E160_S = False                         # Gruppe S: Reihenfolge des Festschreibpunkts prüfen (as2b-Variante, --e160)
 
 
 def log(msg):
@@ -736,8 +737,11 @@ def group_s(box):
                   'conf_sync': [r'fsync\(\d+<<B>/zones/conf/c\.as1\.test\.conf\.[0-9a-f]+\.tmp>\)', r'rename\(".*c\.as1\.test\.conf\.[0-9a-f]+\.tmp", "<B>/zones/conf/c\.as1\.test\.conf"\)',
                                 r'fsync\(\d+<<B>/zones/zones\.conf\.[0-9a-f]+\.tmp>\)', r'rename\(".*zones\.conf\.[0-9a-f]+\.tmp", "<B>/zones/zones\.conf"\)',
                                 r'fsync\(\d+<<B>/zones/conf>\)', r'fsync\(\d+<<B>/zones>\)'],
-                  'zone_cleanup': [r'fsync\(\d+<<B>/zones/zones\.conf\.[0-9a-f]+\.tmp>\)', r'rename\(".*zones\.conf\.[0-9a-f]+\.tmp", "<B>/zones/zones\.conf"\)',
-                                   r'unlink\("<B>/zones/db\.b\.as1\.test"\)', r'unlink\("<B>/zones/conf/b\.as1\.test\.conf"\)',
+                  'zone_cleanup': [r'fsync\(\d+<<B>/zones/zones\.conf\.[0-9a-f]+\.tmp>\)', r'rename\(".*zones\.conf\.[0-9a-f]+\.tmp", "<B>/zones/zones\.conf"\)']
+                                  # Review E160 (observe/enforce): Verzeichnis der zones.conf dauerhaft, BEVOR das Journal festgeschrieben wird
+                                  + ([r'fsync\(\d+<<B>/zones>\)', r'openat\(.*/\.dnsmanager-recovery/journal\.[0-9a-f]{16}\.tmp"']
+                                     if E160_S else [])
+                                  + [r'unlink\("<B>/zones/db\.b\.as1\.test"\)', r'unlink\("<B>/zones/conf/b\.as1\.test\.conf"\)',
                                    r'fsync\(\d+<<B>/zones/conf>\)', r'fsync\(\d+<<B>/zones>\)']}[name]
         pos, ok, missing = 0, True, None
         for pat in steps + change + [r'execve\(.*rndc']:
@@ -1403,6 +1407,8 @@ MUTATIONS = [
     # E160/E163 (nur as2b-Variante, dort laufen Journal und Wiederherstellung)
     ('M30 Cleanup ohne Festschreibpunkt (E160)', 'api/v1/zones/zone_cleanup.php', "    $commit = cleanupCommit($txn, array_keys($candidates));",
      "    $commit = 'ok';", 'C', 'zone_cleanup'),
+    ('M32 Festschreibpunkt ohne Verzeichnis-fsync der zones.conf (Review E160)', 'inc/cleanup_recovery.php',
+     "    $dirs = [dirname($zonesConfPath) => true];", "    $dirs = [];", 'S', 'zone_cleanup'),
     ('M31 Rückführung ohne bisherige zones.conf (E163)', 'inc/cleanup_recovery.php', "    if ($ok && $zcAction === 'restore') {", "    if (false) {", 'R', 'zone_cleanup'),
     ('M15 off liest H', 'inc/fence.php', "    if ($mode === 'off') {\n        return ['allow' => true, 'http' => 200, 'body' => null];\n    }\n\n    $e = fenceEvaluate", "    $e = fenceEvaluate", 'G'),
 ]
@@ -1440,8 +1446,10 @@ def main():
     ap.add_argument('--mutant')
     ap.add_argument('--stop-on-fail', action='store_true')
     ap.add_argument('--scenario')
+    ap.add_argument('--e160', action='store_true', help='Cleanup mit E160 (as2b-Variante): Reihenfolge des Festschreibpunkts in S')
     a = ap.parse_args()
-    global STOP_ON_FAIL, SCENARIOS, MODES
+    global STOP_ON_FAIL, SCENARIOS, MODES, E160_S
+    E160_S = a.e160
     STOP_ON_FAIL = a.stop_on_fail
     SCENARIOS = a.scenario.split(',') if a.scenario else None
     if a.modes:
@@ -1488,7 +1496,7 @@ def main():
         for mut in MUTATIONS:
             sub_out = os.path.join(OUT, 'mut_' + mut[0].split()[0])
             p = subprocess.run([sys.executable, __file__, '--src', a.src, '--ref', a.ref or a.src, '--out', sub_out,
-                                '--groups', mut[4], '--mutant', mut[0].split()[0], '--stop-on-fail']
+                                '--groups', mut[4], '--mutant', mut[0].split()[0], '--stop-on-fail'] + (['--e160'] if E160_S else [])
                                + (['--scenario', mut[5]] if len(mut) > 5 else []), capture_output=True, text=True)
             fails = len(re.findall(r'^FAIL ', p.stdout, re.M))
             if len(mut) > 6 and mut[6] == 'equivalent':

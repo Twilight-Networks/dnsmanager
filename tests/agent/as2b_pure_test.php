@@ -439,6 +439,15 @@ if (run('E')) {
     t('E44 dnsParseCheckconf: Anweisungen vollständig und unmaskiert, Zonenindex, Text zusammengesetzt = Eingabe',
         $pk['ok'] && count($pk['stmts']) === 5 && $pk['stmts'][4]['zone'] === 0 && $pk['stmts'][3]['kind'] === 'key'
         && str_contains($pk['stmts'][3]['text'], 'AAAAAAAA') && implode('', array_column($pk['stmts'], 'text')) === $base . $zt('keep.test', "$z/db.keep.test"));
+    // Review E162: relativer file-Pfad (gegen directory aufgelöst) verweist per Symlink auf db.<base>
+    $preRel = $px($base . $zt('foo.test', "$z/db.foo.test") . $zt('keep.test', "$z/db.keep.test", "\tallow-update {\n\t\tkey \"k1\";\n\t};\n") . $zt('rel.test', 'sub/db.rel'));
+    $postRel = $px($base . $zt('keep.test', "$z/db.keep.test", "\tallow-update {\n\t\tkey \"k1\";\n\t};\n") . $zt('rel.test', 'sub/db.rel'));
+    $r1 = $dec($preRel, $postRel, ['foo.test' => 'foo.test']);
+    $links["$tmp/cache/sub/db.rel"] = ["$z/db.foo.test", [7, 102]];
+    $r2 = $dec($preRel, $postRel, ['foo.test' => 'foo.test']);
+    $links = [];
+    t('E46 E162: relativer file-Pfad nach Auflösung gegen directory per Symlink auf db.<base> ⇒ file_identity_shared; Gegenprobe ⇒ bestätigt',
+        $r1 === [] && $r2 === ['foo.test' => 'file_identity_shared'], json_encode([$r1, $r2]));
     t('E45 verifyConfigPaths: absolute Zeichenketten ohne Duplikate (unescaped), relative nicht',
         verifyConfigPaths($px($opt . $zt('a.test', '/x/db.a') . $zt('b.test', 'rel/db.b') . $zt('c.test', '/x/db.a'))['stmts']) === ["$tmp/cache", '/x/db.a']);
     t('E28 verwaist db.x.test.. mit passender Anweisung ⇒ zone_name_unresolved', verifyOrphanNames($cfg, $proofOf(['x.test' => "$z/db.x.test.."]), ['x.test..'])['x.test..']

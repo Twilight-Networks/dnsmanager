@@ -53,9 +53,22 @@ function cleanupSentinelText(string $op, string $base): string {
     return CLEANUP_SENTINEL_TAG . " v1 op=$op base=$base; /*\n";
 }
 
-/** Pfad einer Sicherung im Bereich ($key: "<base>.conf" bzw. "zones.conf") */
+/**
+ * Pfad einer Sicherung im Bereich. Review E160: getrennte Namensräume – global.zones.conf für die globale zones.conf,
+ * cand.<base>.conf für Kandidaten (eine Verwaiste mit Basisname "zones" kollidiert so nicht mit der globalen Sicherung).
+ */
 function cleanupBackupPath(string $area, string $op, string $key): string {
     return "$area/$op.$key.bak";
+}
+
+/** Schlüssel der Sicherung der globalen zones.conf */
+function cleanupKeyZonesConf(): string {
+    return 'global.zones.conf';
+}
+
+/** Schlüssel der Sicherung einer Kandidaten-.conf */
+function cleanupKeyCand(string $base): string {
+    return "cand.$base.conf";
 }
 
 function cleanupLog(string $msg): void {
@@ -264,7 +277,10 @@ function cleanupDiscard(string $area, string $zoneDir): bool {
  * wiederherstellbar sein – Eigentümer = Agent und Gruppe des Agenten bzw. des setgid-Verzeichnisses, als root beliebig;
  * db.<base> regulär ohne Hardlink) und schreibt danach Sicherungen und Journal (prepared) dauerhaft.
  *
- * @param array<string, string> $confs Basisname ⇒ realpath der verwaisten .conf
+ * Review E162: Geprüft wird der ursprüngliche Pfad vor der Auflösung (lstat): ist er ein Symlink, wird nichts ersetzt
+ * oder gelöscht (orphan_file_unsupported); der aufgelöste Pfad muss dieselbe Datei sein.
+ *
+ * @param array<string, array{path: string, real: string}> $confs Basisname ⇒ ursprünglicher Pfad (Auflistung) und realpath
  *
  * @return array{ok: bool, reason: ?string, retained: array<string, string>, txn: ?array}
  *         ok false: Bereich nicht nutzbar – alle Kandidaten behalten (reason), nichts verändert
@@ -276,11 +292,17 @@ function cleanupBegin(array $config, array $confs, string $zonesConfPath, bool $
     $retained = [];
     $cands = [];
     $contents = [];
-    foreach ($confs as $base => $path) {
+    foreach ($confs as $base => $pp) {
         $base = (string)$base;
+        $orig = (string)$pp['path'];
+        $path = (string)$pp['real'];
+        clearstatcache(true, $orig);
         clearstatcache(true, $path);
+        $so = @lstat($orig);
         $st = @lstat($path);
-        if ($st === false || ($st['mode'] & 0170000) !== 0100000 || ($euid !== 0 && (int)$st['uid'] !== $euid)) {
+        if ($so === false || $st === false || ($so['mode'] & 0170000) !== 0100000 || ($st['mode'] & 0170000) !== 0100000
+            || [(int)$so['dev'], (int)$so['ino']] !== [(int)$st['dev'], (int)$st['ino']]
+            || ($euid !== 0 && (int)$st['uid'] !== $euid)) {
             $retained[$base] = 'orphan_file_unsupported';
             continue;
         }
@@ -361,11 +383,11 @@ function cleanupBegin(array $config, array $confs, string $zonesConfPath, bool $
         cleanupDiscard($area, $zoneDir);   // vor dem Journal wurde nichts verändert; Reste entfernt sonst E163
         return $fail($why);
     };
-    if ($zcExisted && !cleanupWriteBackup($area, $op, 'zones.conf', (string)$oldZonesConf, ['mode' => $zcPerms])) {
+    if ($zcExisted && !cleanupWriteBackup($area, $op, cleanupKeyZonesConf(), (string)$oldZonesConf, ['mode' => $zcPerms])) {
         return $abort('Sicherung zones.conf');
     }
     foreach ($cands as $base => $c) {
-        if (!cleanupWriteBackup($area, $op, "$base.conf", $contents[$base], ['mode' => $c['mode'], 'uid' => $c['uid'], 'gid' => $c['gid']])) {
+        if (!cleanupWriteBackup($area, $op, cleanupKeyCand((string)$base), $contents[$base], ['mode' => $c['mode'], 'uid' => $c['uid'], 'gid' => $c['gid']])) {
             return $abort("Sicherung $base");
         }
     }
@@ -422,15 +444,30 @@ function cleanupIdent(array $txn, array $bases): array {
 }
 
 /**
- * Festschreibpunkt: Journal committed mit den endgültig zu entfernenden Basisnamen. Der Punkt ist erreicht, wenn das
- * Journal (Datei-fsync, rename) und der Bereich (Verzeichnis-fsync) dauerhaft sind.
+ * Festschreibpunkt: Journal committed mit den endgültig zu entfernenden Basisnamen. Review E160: Zuvor werden die
+ * Verzeichnisse der endgültigen zones.conf und der Kandidaten synchronisiert (writeTextFileAtomic synchronisiert nur die
+ * Datei) – erst dann ist der Endzustand auch nach einem Systemabsturz dauerhaft; die Prüfsumme der endgültigen zones.conf
+ * steht im Journal und wird vor jeder Löschung geprüft. Der Punkt ist erreicht, wenn das Journal (Datei-fsync, rename)
+ * und der Bereich (Verzeichnis-fsync) dauerhaft sind.
  *
  * @return string ok | unchanged (Journal weiter prepared) | unknown (geschrieben, Dauerhaftigkeit nicht bestätigt)
  */
-function cleanupCommit(array &$txn, array $bases): string {
+function cleanupCommit(array &$txn, array $bases, string $zonesConfPath): string {
+    $dirs = [dirname($zonesConfPath) => true];
+    foreach ($txn['journal']['cands'] as $c) {
+        $dirs[dirname($c['conf'])] = true;
+    }
+    if (!syncDirectories(array_keys($dirs))) {
+        return 'unchanged';
+    }
+    $final = readFileComplete($zonesConfPath);
+    if ($final === false) {
+        return 'unchanged';
+    }
     $j = $txn['journal'];
     $j['state'] = 'committed';
     $j['commit'] = array_values(array_map('strval', $bases));
+    $j['zonesconf']['final_sha256'] = hash('sha256', $final);
     if (!cleanupWriteJournal($txn['area'], $j)) {
         return 'unchanged';
     }
@@ -448,6 +485,14 @@ function cleanupCommittedPlan(array $journal): array {
     $plan = [];
     $conflicts = [];
     $commit = array_flip($journal['commit'] ?? []);
+    // Review E160: vor jeder Löschung muss die zones.conf im festgeschriebenen Stand vorliegen
+    $zc = $journal['zonesconf'] ?? [];
+    $final = $zc['final_sha256'] ?? null;
+    $zcPath = is_string($zc['path'] ?? null) ? $zc['path'] : '';
+    $cur = $zcPath !== '' && pathState($zcPath) === 'present' ? readFileComplete($zcPath) : false;
+    if (!is_string($final) || $cur === false || hash('sha256', $cur) !== $final) {
+        $conflicts[] = 'zones.conf nicht im festgeschriebenen Stand';
+    }
     foreach ($journal['cands'] as $base => $c) {
         $base = (string)$base;
         $cs = cleanupConfState($c, $journal['op'], $base);
@@ -487,8 +532,17 @@ function cleanupApplyCommitted(array $config, array $journal): array {
     $zones = [];
     $pending = false;
     $dirs = [$zoneDir => true];
+    if ($p['conflicts'] !== []) {
+        // Widersprüchlicher Zustand: keine Löschung, nichts zurückschreiben, Sicherungen und Journal bleiben (E163)
+        cleanupLog("Vorgang $op: nicht eindeutig, keine Löschung – " . implode('; ', $p['conflicts']));
+        $zones = [];
+        foreach ($journal['commit'] ?? [] as $base) {
+            $zones[(string)$base] = ['conf' => 'unknown', 'file' => 'unknown', 'error' => 'conflict'];
+        }
+        return ['zones' => $zones, 'pending' => true];
+    }
     $restore = static function (string $base, array $c) use ($area, $op): bool {
-        $b = cleanupReadBackup(cleanupBackupPath($area, $op, "$base.conf"), $op, "$base.conf");
+        $b = cleanupReadBackup(cleanupBackupPath($area, $op, cleanupKeyCand($base)), $op, cleanupKeyCand($base));
         return $b !== null && cleanupWriteReplace($c['conf'], $b['body'], (int)$b['meta']['mode'], (int)$b['meta']['gid'], (int)$b['meta']['uid']);
     };
     foreach ($journal['cands'] as $base => $c) {
@@ -550,9 +604,6 @@ function cleanupApplyCommitted(array $config, array $journal): array {
     }
     if (!syncDirectories(array_keys($dirs))) {
         $pending = true;
-    }
-    if ($p['conflicts'] !== []) {
-        cleanupLog("Vorgang $op: nicht eindeutig – " . implode('; ', $p['conflicts']));
     }
     if (!$pending && !cleanupDiscard($area, $zoneDir)) {
         cleanupLog("Vorgang $op: abgeschlossen, Bereich nicht vollständig entfernt (Abschluss beim nächsten Aufruf)");
@@ -689,7 +740,7 @@ function agentCleanupRecover(array $config): array {
             return $failed("Vorgang $op: zones.conf fehlt bzw. nicht lesbar");
         }
         if (hash('sha256', $cur) !== $zc['sha256']) {
-            $zcBackup = cleanupReadBackup(cleanupBackupPath($area, $op, 'zones.conf'), $op, 'zones.conf');
+            $zcBackup = cleanupReadBackup(cleanupBackupPath($area, $op, cleanupKeyZonesConf()), $op, cleanupKeyZonesConf());
             if ($zcBackup === null || !cleanupIsOwnZonesConf($cur, $zcBackup['body'], $candConfs)) {
                 return $failed("Vorgang $op: zones.conf weder bisheriger noch eigener Stand");
             }
@@ -708,7 +759,7 @@ function agentCleanupRecover(array $config): array {
         $base = (string)$base;
         $cs = cleanupConfState($c, $op, $base);
         if ($cs === 'sentinel') {
-            $b = cleanupReadBackup(cleanupBackupPath($area, $op, "$base.conf"), $op, "$base.conf");
+            $b = cleanupReadBackup(cleanupBackupPath($area, $op, cleanupKeyCand($base)), $op, cleanupKeyCand($base));
             if ($b === null) {
                 return $failed("Vorgang $op: Sicherung von $base fehlt bzw. beschädigt");
             }

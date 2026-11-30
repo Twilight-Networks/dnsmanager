@@ -64,7 +64,7 @@ function begin(array $cfg, array $bases = ['b.test', 'c.test']): array {
     $z = $cfg['zone_data_dir'];
     $confs = [];
     foreach ($bases as $b) {
-        $confs[$b] = realpath("$z/conf/$b.conf");
+        $confs[$b] = ['path' => "$z/conf/$b.conf", 'real' => realpath("$z/conf/$b.conf")];
     }
     $old = file_get_contents("$z/zones.conf");
     return cleanupBegin($cfg, $confs, "$z/zones.conf", true, $old, 0644);
@@ -105,7 +105,8 @@ $z = $cfg['zone_data_dir'];
 link("$z/conf/b.test.conf", "$z/hard.conf");
 symlink("$z/conf/a.test.conf", "$z/conf/l.test.conf");
 link("$z/db.c.test", "$z/db.hard");
-$b = cleanupBegin($cfg, ['b.test' => "$z/conf/b.test.conf", 'l.test' => "$z/conf/l.test.conf", 'c.test' => "$z/conf/c.test.conf"],
+$pp = static fn (string $p): array => ['path' => $p, 'real' => realpath($p)];
+$b = cleanupBegin($cfg, ['b.test' => $pp("$z/conf/b.test.conf"), 'l.test' => $pp("$z/conf/l.test.conf"), 'c.test' => $pp("$z/conf/c.test.conf")],
     "$z/zones.conf", true, file_get_contents("$z/zones.conf"), 0644);
 // fremder Eigentümer bei nicht-root-Agent ⇒ orphan_file_unsupported: Live-Test as2b (Agent als www-data)
 t('R05 Voraussetzungen: Hardlink der .conf bzw. von db.<base> ⇒ file_identity_shared, Symlink ⇒ orphan_file_unsupported, kein Bereich',
@@ -179,17 +180,17 @@ $conflict('R14', 'Bereich für andere zugänglich (0755)', static function ($cfg
 });
 $conflict('R15', 'Sicherung beschädigt (Prüfsumme) bei gesetztem Sentinel', static function ($cfg, $txn) {
     cleanupPlaceSentinels($txn, ['b.test']);
-    $p = cleanupBackupPath(cleanupAreaPath($cfg), $txn['op'], 'b.test.conf');
+    $p = cleanupBackupPath(cleanupAreaPath($cfg), $txn['op'], cleanupKeyCand('b.test'));
     file_put_contents($p, file_get_contents($p) . 'x');
 });
 $conflict('R16', 'festgeschrieben, .conf entfernt, db.<base> wieder vorhanden', static function ($cfg, $txn) {
     cleanupPlaceSentinels($txn, ['b.test']);
-    cleanupCommit($txn, ['b.test']);
+    cleanupCommit($txn, ['b.test'], $cfg['zones_conf_file']);
     unlink($cfg['zone_conf_dir'] . '/b.test.conf');
 });
 $conflict('R17', 'festgeschrieben, fremder Inhalt am ursprünglichen Pfad', static function ($cfg, $txn) {
     cleanupPlaceSentinels($txn, ['b.test']);
-    cleanupCommit($txn, ['b.test']);
+    cleanupCommit($txn, ['b.test'], $cfg['zones_conf_file']);
     file_put_contents($cfg['zone_conf_dir'] . '/b.test.conf', "fremd\n");
 });
 // Journal unlesbar
@@ -213,7 +214,7 @@ $txn = $b['txn'];
 writeOwnZonesConf($cfg, ['b.test', 'c.test']);
 cleanupPlaceSentinels($txn, ['b.test', 'c.test']);
 $zcNew = file_get_contents("$z/zones.conf");
-$c = cleanupCommit($txn, ['b.test', 'c.test']);
+$c = cleanupCommit($txn, ['b.test', 'c.test'], $cfg['zones_conf_file']);
 $r = agentCleanupRecover($cfg);
 t('R20 Abbruch direkt nach dem Festschreibpunkt ⇒ Entfernung abgeschlossen (db und .conf entfernt, zones.conf neu, Bereich entfernt)',
     $c === 'ok' && $r['state'] === 'recovered' && !file_exists("$z/conf/b.test.conf") && !file_exists("$z/db.b.test") && !file_exists("$z/conf/c.test.conf")
@@ -225,7 +226,7 @@ $b = begin($cfg);
 $txn = $b['txn'];
 writeOwnZonesConf($cfg, ['b.test', 'c.test']);
 cleanupPlaceSentinels($txn, ['b.test', 'c.test']);
-cleanupCommit($txn, ['b.test', 'c.test']);
+cleanupCommit($txn, ['b.test', 'c.test'], $cfg['zones_conf_file']);
 unlink("$z/db.b.test");
 unlink("$z/conf/b.test.conf");
 unlink("$z/db.c.test");
@@ -240,7 +241,7 @@ $orig = file_get_contents("$z/conf/b.test.conf");
 writeOwnZonesConf($cfg, ['b.test', 'c.test']);
 cleanupPlaceSentinels($txn, ['b.test', 'c.test']);
 cleanupRestoreConf($txn, 'b.test');
-cleanupCommit($txn, ['c.test']);
+cleanupCommit($txn, ['c.test'], $cfg['zones_conf_file']);
 $a = cleanupApplyCommitted($cfg, $txn['journal']);
 t('R22 Abschluss nur der festgeschriebenen Kandidaten (Runde 2): b unverändert, c entfernt, nichts offen',
     !$a['pending'] && file_get_contents("$z/conf/b.test.conf") === $orig && file_exists("$z/db.b.test") && !file_exists("$z/conf/c.test.conf")
@@ -252,7 +253,7 @@ $b = begin($cfg, ['b.test']);
 $txn = $b['txn'];
 $orig = file_get_contents("$z/conf/b.test.conf");
 cleanupPlaceSentinels($txn, ['b.test']);
-cleanupCommit($txn, ['b.test']);
+cleanupCommit($txn, ['b.test'], $cfg['zones_conf_file']);
 unlink("$z/db.b.test");
 file_put_contents("$z/db.b.test", "neu\n");
 $a = cleanupApplyCommitted($cfg, $txn['journal']);
@@ -267,6 +268,70 @@ $b = begin($cfg, ['b.test']);
 file_put_contents("$z/conf/b.test.conf.0123456789abcdef.tmp", "zone \"b.test\" { type master; file \"x\"; };\n");
 $r = agentCleanupRecover($cfg);
 t('R24 Temp-Datei einer abgebrochenen Ersetzung (gültiger Inhalt) ⇒ entfernt', $r['state'] === 'recovered' && snap($cfg) === $s0);
+// ------------------------------------------------------------------ Review E160–E164
+// Befund 2 (E162): Symlink am ursprünglichen Kandidatenpfad – das fremde Ziel (Eigentümer Agent) wird weder ersetzt noch
+// gelöscht; geprüft wird der Pfad vor der Auflösung
+$cfg = fixture();
+$z = $cfg['zone_data_dir'];
+mkdir("$TMP/fremd", 0755);
+file_put_contents("$TMP/fremd/ziel.conf", "acl \"fremd\" { 192.0.2.1; };\n");
+symlink("$TMP/fremd/ziel.conf", "$z/conf/s.test.conf");
+$zielSha = hash_file('sha256', "$TMP/fremd/ziel.conf");
+$b = cleanupBegin($cfg, ['s.test' => ['path' => "$z/conf/s.test.conf", 'real' => realpath("$z/conf/s.test.conf")]],
+    "$z/zones.conf", true, file_get_contents("$z/zones.conf"), 0644);
+t('R26 Symlink am ursprünglichen Kandidatenpfad (Ziel aufgelöst übergeben) ⇒ orphan_file_unsupported, Ziel und Symlink unverändert, kein Bereich',
+    $b['ok'] && $b['txn'] === null && $b['retained'] === ['s.test' => 'orphan_file_unsupported'] && is_link("$z/conf/s.test.conf")
+    && hash_file('sha256', "$TMP/fremd/ziel.conf") === $zielSha && !file_exists($area($cfg)), json_encode($b['retained']));
+// Befund 3: Kandidat mit Basisname "zones" neben der globalen zones.conf – getrennte Namensräume
+$cfg = fixture();
+$z = $cfg['zone_data_dir'];
+file_put_contents("$z/conf/zones.conf", "zone \"zones\" { type master; file \"$z/db.zones\"; };\n");
+file_put_contents("$z/db.zones", "\$TTL 300\n@ SOA ns. h. 1 1 1 1 1\n");
+file_put_contents("$z/zones.conf", file_get_contents("$z/zones.conf") . "include \"$z/conf/zones.conf\";\n");
+$s0 = snap($cfg);
+$b = begin($cfg, ['zones', 'b.test']);
+$txn = $b['txn'];
+$bak = array_values(array_diff(scandir($area($cfg)), ['.', '..', 'journal']));
+writeOwnZonesConf($cfg, ['zones', 'b.test']);
+cleanupPlaceSentinels($txn, ['zones', 'b.test']);
+$r = agentCleanupRecover($cfg);
+t('R27 Basisname "zones": getrennte Sicherungen (global/cand), Abbruch vor dem Festschreibpunkt ⇒ globale zones.conf und Kandidat je korrekt zurück',
+    count($bak) === 3 && count(array_filter($bak, static fn ($n) => str_contains($n, '.global.zones.conf.bak'))) === 1
+    && count(array_filter($bak, static fn ($n) => str_contains($n, '.cand.zones.conf.bak'))) === 1
+    && $r['state'] === 'recovered' && snap($cfg) === $s0, json_encode([$bak, $r]));
+$b = begin($cfg, ['zones']);
+$txn = $b['txn'];
+writeOwnZonesConf($cfg, ['zones']);
+cleanupPlaceSentinels($txn, ['zones']);
+$zcNew = file_get_contents("$z/zones.conf");
+cleanupCommit($txn, ['zones'], "$z/zones.conf");
+$r = agentCleanupRecover($cfg);
+t('R28 Basisname "zones" nach dem Festschreibpunkt ⇒ Kandidat entfernt, globale zones.conf im festgeschriebenen Stand',
+    $r['state'] === 'recovered' && !file_exists("$z/conf/zones.conf") && !file_exists("$z/db.zones") && file_get_contents("$z/zones.conf") === $zcNew
+    && !file_exists($area($cfg)));
+// Befund 1: Festschreibpunkt – endgültige zones.conf im Journal; widersprüchlicher Stand ⇒ keine Löschung
+$cfg = fixture();
+$z = $cfg['zone_data_dir'];
+$b = begin($cfg, ['b.test']);
+$txn = $b['txn'];
+$zcOld = file_get_contents("$z/zones.conf");
+writeOwnZonesConf($cfg, ['b.test']);
+cleanupPlaceSentinels($txn, ['b.test']);
+$c = cleanupCommit($txn, ['b.test'], "$z/zones.conf");
+$jr = cleanupParse(file_get_contents($area($cfg) . '/journal'), CLEANUP_JOURNAL_HEAD)['meta'];
+file_put_contents("$z/zones.conf", $zcOld);   // nachgestellt: rename der zones.conf nach einem Absturz verloren
+$before = snap($cfg);
+$r = agentCleanupRecover($cfg);
+$a = cleanupApplyCommitted($cfg, $txn['journal']);
+t('R29 festgeschrieben, zones.conf nicht im festgeschriebenen Stand (z. B. rename nach Absturz verloren) ⇒ keine Löschung, Sicherungen bleiben (Wiederherstellung und Abschluss)',
+    $c === 'ok' && is_string($jr['zonesconf']['final_sha256'] ?? null) && $r['state'] === 'failed' && !$r['acted'] && $a['pending']
+    && $a['zones']['b.test']['error'] === 'conflict' && snap($cfg) === $before && file_exists("$z/db.b.test"), json_encode([$c, $r, $a]));
+// Gegenprobe: festgeschriebener Stand ⇒ Abschluss
+writeOwnZonesConf($cfg, ['b.test']);
+$r = agentCleanupRecover($cfg);
+t('R30 Gegenprobe: zones.conf im festgeschriebenen Stand ⇒ Abschluss (db.<base> und .conf entfernt)',
+    $r['state'] === 'recovered' && !file_exists("$z/db.b.test") && !file_exists("$z/conf/b.test.conf") && !file_exists($area($cfg)), json_encode($r));
+
 // eigene zones.conf erkennen
 $old = "include \"/c/a.conf\";\ninclude \"/c/b.conf\";\ninclude \"/c/c.conf\";\n";
 t('R25 cleanupIsOwnZonesConf: bisherige Liste ohne Teilmenge der Kandidaten ⇒ eigen; fremde Zeile, Reihenfolge, Nicht-Kandidat ⇒ nicht eigen',
