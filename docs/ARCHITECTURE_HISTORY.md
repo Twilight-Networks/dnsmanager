@@ -836,8 +836,9 @@ Runde ermittelt K mit einem frischen Nachweis und D mit einer eigenen Abfrage (g
 wird aus früheren Runden übernommen. Entschieden wird ausschließlich mit K und D derselben, letzten Runde; das Polling
 endet, sobald sie nicht mehr vorübergehend ist (eindeutige Beobachtung, Serial-Entscheidung oder dauerhafter Grund) –
 eine nachgewiesene Serial-Ablehnung wird nie wiederholt. Eine unvollständige Runde (Schritt wegen der Frist nicht
-gestartet bzw. an der Abschnittsfrist abgebrochen) ergibt K bzw. D unbestimmt und nie eine Annahme. Der Dateizustand
-wird einmal bestimmt. **E166** (abschließend vorübergehend): K unbestimmbar mit `zone_count_mismatch`, `*_timeout`,
+gestartet) bzw. eine an der Abschnittsfrist abgeschnittene, weiter vorübergehende Runde wird verworfen; es gilt die letzte
+vollständige Runde – weiterhin unbestimmt, also Ablehnung mit ihrem eigentlichen Grund (z. B. `configured_not_served`,
+SERVFAIL), nie eine Annahme. Der Dateizustand wird einmal bestimmt. **E166** (abschließend vorübergehend): K unbestimmbar mit `zone_count_mismatch`, `*_timeout`,
 `*_not_started`, `*_error`; D `dns_timeout`/`process_timeout`; `configured_not_served` nur bei SERVFAIL;
 `control_zone_not_served` nur bei Timeout bzw. SERVFAIL der Kontrollabfrage. Nicht vorübergehend (sofort wie bisher):
 `rndc_status_unparsable` (umfasst `rndc status` mit Exit-Code ≠ 0, BIND nicht erreichbar; während eines Ladevorgangs

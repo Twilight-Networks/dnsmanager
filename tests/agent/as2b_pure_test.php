@@ -114,6 +114,10 @@ if (run('PT')) {
     }
     t('PT01 E166: vorübergehende Gründe abschließend (Timeout, SERVFAIL der konfigurierten Zone, Kontrollabfrage Timeout/SERVFAIL, K vorübergehend); alle übrigen nicht',
         $bad === [], implode(', ', $bad));
+    t('PT03 E165: Runde vollständig nur ohne nicht gestarteten Schritt (K *_not_started, D dig_not_started)',
+        verifyPreRoundComplete($kY, $dX('dns_timeout', 'timeout')) && verifyPreRoundComplete($kU('zone_count_mismatch'), $dX('not_queried', null))
+        && !verifyPreRoundComplete($kU('checkconf_list_not_started'), $dX('not_queried', null))
+        && !verifyPreRoundComplete($kY, $dX('dig_not_started', 'error')));
     t('PT02 E167: Fensterende min(Beginn + 6 s, TW − 10 s); nicht nach jetzt ⇒ keine Wiederholung',
         verifyPreDeadline(100.0, 124.0, 100.1) === 106.0 && verifyPreDeadline(100.0, 112.0, 100.1) === 102.0
         && verifyPreDeadline(100.0, 110.0, 100.1) === null && verifyPreDeadline(100.0, 124.0, 106.0) === null
@@ -893,13 +897,20 @@ if (run('PQ') && $linux) {
         && $count('rndc') === 3 && $count('checkconf', "-l $tmp/named.conf") === 3, $sum($r));
     $scene(['a.test' => $za], ['a.test' => ['servfail']]);
     $r = $pq('a.test', 6, 12.5);   // TW − 10 s liegt 1,5 s voraus
-    t('PQ02 dauerhaft SERVFAIL ⇒ 503 served_state_unknown (Zeile 3) am Fensterende, Reserve ≥ 10 s eingehalten',
+    t('PQ02 dauerhaft SERVFAIL ⇒ 503 served_state_unknown (Zeile 3) am Fensterende mit eigentlichem Grund (SERVFAIL), Reserve ≥ 10 s eingehalten',
         ($r['allow'] ?? null) === false && $r['code'] === 'served_state_unknown' && $r['report']['row'] === 3 && $r['report']['rounds'] >= 3
+        && $r['report']['served_reason'] === 'configured_not_served' && $r['report']['served_rcode'] === 'SERVFAIL'
         && $r['wall'] < 1.8 && $r['rem'] >= VERIFY_PRE_RESERVE - 0.3, $sum($r));
     $scene(['a.test' => $za], ['a.test' => ['connrefused', 'soa:5']]);
     $r = $pq('a.test', 6);
     t('PQ03 Verbindung abgewiesen (BIND nicht erreichbar) ⇒ sofort 503, keine Wiederholung', ($r['allow'] ?? null) === false
         && $r['report']['row'] === 3 && $r['report']['rounds'] === 1 && $count('dig', 'a.test') === 1, $sum($r));
+    $scene(['a.test' => $za], ['a.test' => ['servfail']]);
+    file_put_contents("$fake/checkconf.sleep", '0.4');
+    $r = $pq('a.test', 6, 12.8);   // Fenster ≈ 1,2 s; spätere Runden starten -l nicht mehr
+    t('PQ13 langsamer Nachweis: am Fensterende abgeschnittene bzw. nicht gestartete Runde ⇒ verworfen; Bericht nennt den Grund der letzten vollständigen Runde',
+        ($r['allow'] ?? null) === false && $r['report']['row'] === 3 && $r['report']['served_reason'] === 'configured_not_served'
+        && $r['report']['config_state'] === 'yes', $sum($r));
     $scene(['a.test' => $za], ['a.test' => ['servfail', 'soa:9', 'soa:5']]);
     $r = $pq('a.test', 6);
     t('PQ04 SERVFAIL, dann SOA 9 > neue Serial 6 ⇒ 409 stale_serial in Runde 2, keine weitere Runde', ($r['allow'] ?? null) === false
@@ -934,8 +945,9 @@ if (run('PQ') && $linux) {
         && $count('dig', 'a.test') === 1, $sum($r));
     $scene(['a.test' => $za], ['a.test' => ['servfail', 'timeout', 'soa:5']]);
     $r = $pq('a.test', 6, 13.0);   // Fenster ≈ 1 s: Runde 2 (dig hängt) wird an der Abschnittsfrist abgebrochen
-    t('PQ11 unvollständige Runde am Fensterende ⇒ keine Annahme (503), Abbruch an der Abschnittsfrist, Reserve eingehalten',
+    t('PQ11 an der Abschnittsfrist abgeschnittene Runde ⇒ verworfen, letzte vollständige Runde (SERVFAIL) gilt, keine Annahme, Reserve eingehalten',
         ($r['allow'] ?? null) === false && $r['code'] === 'served_state_unknown' && $r['report']['rounds'] === 2 && $count('dig', 'a.test') === 2
+        && $r['report']['served_reason'] === 'configured_not_served'
         && $r['wall'] < 2.2 && $r['rem'] >= VERIFY_PRE_RESERVE - 1.2, $sum($r));
     $scene(['a.test' => $za], ['a.test' => ['servfail', 'soa:9']]);
     $r = $pq('a.test', 6, 0.0, 'observe');

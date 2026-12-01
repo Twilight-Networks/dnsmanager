@@ -107,6 +107,14 @@ function verifyPreTransient(array $f, array $k, array $d): bool {
 }
 
 /**
+ * B-M1-1 (E165, rein): Ist eine Runde der Vorher-Prüfung vollständig (kein Schritt wegen der Frist nicht gestartet)?
+ * Eine unvollständige Runde wird verworfen; es gilt die letzte vollständige Runde.
+ */
+function verifyPreRoundComplete(array $k, array $d): bool {
+    return !verifyNotStarted($k['reason'] ?? null) && ($d['reason'] ?? null) !== 'dig_not_started';
+}
+
+/**
  * B-M1-1 (E167, rein): Ende des Wiederholungsfensters der Vorher-Prüfung oder null (keine weitere Runde):
  * min(Beginn + 6 s, TW − 10 s); null, wenn es nicht nach jetzt liegt.
  */

@@ -24,7 +24,7 @@
 #      relativer file-Pfad (E29), Symlink am Kandidatenpfad (E30)
 #   B  Zeitbudget: Eintrittsschwelle des Vorabnachweises knapp unter/über 20 s, größter Verbrauch, späte Sperre, Sperre
 #      während der Nachverifikation gehalten, jeder Aufruf < 25 s
-#   M  Mutationsproben MV01–MV48 (Live-Szenario und reine Tests gegen die mutierte Kopie)
+#   M  Mutationsproben MV01–MV49 (Live-Szenario und reine Tests gegen die mutierte Kopie)
 #   Z  Rückbau
 #
 # Aufruf (root): as2b_test.py --src <Checkout> --out <Ergebnisverzeichnis> [--groups VNREBM]
@@ -998,13 +998,15 @@ MUTATIONS = [
      "        'configured_not_served' => true,", None, 'PTPQ'),
     ('MV43 Wiederholungsfenster ohne Reserve bis TW (E167)', DV, "    $end = min($start + VERIFY_PRE_WINDOW, $tw - VERIFY_PRE_RESERVE);",
      "    $end = $start + VERIFY_PRE_WINDOW;", None, 'PTPQ'),
-    ('MV44 K aus einer früheren Runde als D (E165)', DS, "                [$k, $d] = $observe(true);", "                $d = $observe(true)[1];", None, 'PQ'),
+    ('MV44 K aus einer früheren Runde als D (E165)', DS, "                [$k, $d] = [$k2, $d2];", "                $d = $d2;", None, 'PQ'),
     ('MV45 Wiederholung trotz eindeutiger Beobachtung bzw. Serial-Entscheidung (E165)', DS,
-     "                return !verifyPreTransient($f, $k, $d);", "                return false;", None, 'PQ'),
+     "                return !$transient;", "                return false;", None, 'PQ'),
     ('MV46 connection_refused als vorübergehend (E166)', DV, "        'dns_timeout', 'process_timeout' => true,",
      "        'dns_timeout', 'process_timeout', 'connection_refused' => true,", None, 'PTPQ'),
-    ('MV47 Wiederholungsrunde ohne frischen Konfigurationsnachweis (E165)', DS, "                [$k, $d] = $observe(true);",
-     "                [$k, $d] = $observe(false);", None, 'PQ'),
+    ('MV47 Wiederholungsrunde ohne frischen Konfigurationsnachweis (E165)', DS, "                [$k2, $d2] = $observe(true);",
+     "                [$k2, $d2] = $observe(false);", None, 'PQ'),
+    ('MV49 unvollständige bzw. abgeschnittene Runde nicht verworfen (E165)', DS,
+     "                if (!verifyPreRoundComplete($k2, $d2) || ($transient && microtime(true) >= $end)) {", "                if (false) {", None, 'PTPQ'),
     ('MV48 rndc status nicht auswertbar (Exit-Code ≠ 0) als vorübergehend (E166)', DV,
      "        return $k['reason'] !== 'rndc_status_unparsable' && verifyConfigTransient($k['reason']);",
      "        return verifyConfigTransient($k['reason']);", None, 'PTPQ'),
@@ -1060,7 +1062,7 @@ MUTATIONS = [
     ('MV24 verwaltete Kontrollzone in anderer Schreibweise nicht erkannt (E157)', DS,
      "\n        || dnsIsManagedPathOf($config, $file, $zone) || dnsManagedConfOf($config, $zone)) {", ") {", None, 'E'),
     ('MV01 verified ohne K = ja', DV, [
-        ("    if ($k['state'] === 'undeterminable') {", "    if (false) {"),
+        ("    if ($k['state'] === 'undeterminable') {\n        return $kTransient", "    if (false) {\n        return $kTransient"),
         ("    if ($k['state'] !== 'yes') {\n        return $r(true, true, 'unknown', 'config_not_configured');", "    if (false) {\n        return $r(true, true, 'unknown', 'config_not_configured');"),
         # beide Aufrufstellen (verifyLoaded, verifyLoadedOnce seit AS4b); der frühere Anker war seit AS4b nicht mehr eindeutig
         ("            }\n            if ($k['state'] === 'yes') {\n                $d = dnsServedState", "            }\n            if (true) {\n                $d = dnsServedState"),
@@ -1103,8 +1105,8 @@ MUTATIONS = [
     ('MV18 Kontrollabfrage ohne DNS-Abfrage gezählt (R2)', DS, "                if (($c['queried'] ?? false) === true) {",
      "                if (true) {", 'mv_control', 'C'),
     # Review R2 (Nachtrag): nicht gestarteter dig-Prozess als Abfrage gewertet (Zählung über den abgeleiteten Zustand)
-    ('MV19 nicht gestartete Kontrollabfrage gezählt (R2)', DS, "'queried' => $r['started'] === true];",
-     "'queried' => true];", None, 'C'),
+    ('MV19 nicht gestartete Kontrollabfrage gezählt (R2)', DS, "'queried' => $r['started'] === true,",
+     "'queried' => true,", None, 'C'),
 ]
 
 

@@ -72,7 +72,7 @@ def reload_now():
 def row(r, gp):
     s = sc(r)
     rec = {'status': r['status'], 'code': j(r, 'code'), 'row': s.get('row'), 'rounds': s.get('rounds'), 'ms': s.get('elapsed_ms'),
-           'served': s.get('served_reason'), 'dt': round(r['dt'], 2)}
+           'served': s.get('served_reason'), 'k': s.get('config_reason'), 'dt': round(r['dt'], 2)}
     LOG.append(rec)
     return rec
 
@@ -172,8 +172,10 @@ def main():
         log('L1b Läufe: ' + json.dumps(recs_b))
         if gp:
             trans = ('configured_not_served', 'dns_timeout', 'process_timeout')
-            check(G, f'L1b Gegenprobe: Ladefenster reproduziert – {rej_b}/{args.runs} Ablehnungen ohne Wiederholung (Zeile 3, vorübergehender Grund)',
-                  rej_b >= 1 and all(x['row'] == 3 and x['served'] in trans for x in recs_b if x['status'] != 200),
+            ktrans = ('zone_count_mismatch', 'rndc_status_timeout', 'checkconf_list_timeout', 'checkconf_print_timeout')
+            check(G, f'L1b Gegenprobe: Ladefenster reproduziert – {rej_b}/{args.runs} Ablehnungen ohne Wiederholung (Zeile 3 bzw. 2, vorübergehender Grund)',
+                  rej_b >= 1 and all((x['row'] == 3 and x['served'] in trans) or (x['row'] == 2 and x['k'] in ktrans)
+                                     for x in recs_b if x['status'] != 200),
                   f'ablehnungen={rej_b} servfail_vorher={sum(1 for x in recs_b if x["servfail_vorher"])}')
         else:
             check(G, f'L1b {args.runs} Läufe im Ladefenster: 0 Ablehnungen, Überschneidung nachgewiesen ({ov_b}/{args.runs}: SERVFAIL vorher, Runden > 1)',

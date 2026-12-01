@@ -690,8 +690,9 @@ function dnsZoneFileState(array $config, string $zoneName, string $path): array 
  * einer eigenen Abfrage (ggf. eigener Kontrollabfrage); nichts wird aus früheren Runden übernommen. Entschieden wird
  * mit der unveränderten Matrix ausschließlich aus K und D derselben, letzten Runde; das Polling endet, sobald sie nicht
  * mehr vorübergehend ist (eindeutige Beobachtung, Serial-Entscheidung oder dauerhafter Grund). Eine unvollständige
- * Runde (Schritt wegen der Frist nicht gestartet) ergibt K bzw. D unbestimmt und damit nie eine Annahme. Reicht die
- * Restzeit nicht, bleibt es bei einer Runde. Der Dateizustand wird einmal bestimmt (unter der Sperre unverändert).
+ * Runde (Schritt wegen der Frist nicht gestartet) bzw. eine an der Abschnittsfrist abgeschnittene, weiter vorübergehende
+ * Runde wird verworfen; es gilt die letzte vollständige Runde (unbestimmt ⇒ Ablehnung mit ihrem Grund, nie eine
+ * Annahme). Reicht die Restzeit nicht, bleibt es bei einer Runde. Der Dateizustand wird einmal bestimmt (unter der Sperre unverändert).
  * Bericht zusätzlich: rounds, elapsed_ms (E168).
  *
  * @param int    $newSerial Serial der neuen Datei (named-checkzone)
@@ -721,13 +722,20 @@ function dnsPreTransferCheck(array $config, string $mode, string $zoneName, int 
     // B-M1-1 (E165–E167): begrenzte erneute Beobachtung nur bei vorübergehendem Grund und ausreichender Restzeit
     if (verifyPreTransient($f, $k, $d) && ($end = verifyPreDeadline($t0, agentWorkDeadline(), microtime(true))) !== null) {
         agentWithSectionDeadline($end, static function () use ($end, $observe, $f, &$k, &$d, &$rounds): void {
-            verifyPoll($end, static function (int $n) use ($observe, $f, &$k, &$d, &$rounds): bool {
+            verifyPoll($end, static function (int $n) use ($end, $observe, $f, &$k, &$d, &$rounds): bool {
                 if ($n === 1) {
                     return false;   // Runde 1 ist bereits beobachtet und vorübergehend: Wartezeit, dann Runde 2
                 }
-                [$k, $d] = $observe(true);
+                [$k2, $d2] = $observe(true);
                 $rounds++;
-                return !verifyPreTransient($f, $k, $d);
+                $transient = verifyPreTransient($f, $k2, $d2);
+                if (!verifyPreRoundComplete($k2, $d2) || ($transient && microtime(true) >= $end)) {
+                    // Fensterende: eine unvollständige bzw. an der Abschnittsfrist abgeschnittene Runde zählt nicht; es gilt
+                    // die letzte vollständige Runde (weiterhin unbestimmt ⇒ Ablehnung mit ihrem eigentlichen Grund)
+                    return true;
+                }
+                [$k, $d] = [$k2, $d2];
+                return !$transient;
             });
         });
     }
