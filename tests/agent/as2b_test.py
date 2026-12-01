@@ -24,7 +24,7 @@
 #      relativer file-Pfad (E29), Symlink am Kandidatenpfad (E30)
 #   B  Zeitbudget: Eintrittsschwelle des Vorabnachweises knapp unter/über 20 s, größter Verbrauch, späte Sperre, Sperre
 #      während der Nachverifikation gehalten, jeder Aufruf < 25 s
-#   M  Mutationsproben MV01–MV41 (Live-Szenario und reine Tests gegen die mutierte Kopie)
+#   M  Mutationsproben MV01–MV48 (Live-Szenario und reine Tests gegen die mutierte Kopie)
 #   Z  Rückbau
 #
 # Aufruf (root): as2b_test.py --src <Checkout> --out <Ergebnisverzeichnis> [--groups VNREBM]
@@ -993,6 +993,21 @@ CL = 'agent/api/v1/zones/zone_cleanup.php'
 PROOF = "    $failing = agentRemovalProof($config, $verifyNames['pre'] ?? ['zones' => [], 'directory' => null], $candidates,\n        cleanupIdent($txn, array_keys($candidates)));"
 RC = 'agent/inc/cleanup_recovery.php'
 MUTATIONS = [
+    # B-M1-1 (E165–E168): Vorher-Prüfung in zone_sync
+    ('MV42 REFUSED einer konfigurierten Zone als vorübergehend (E166)', DV, "        'configured_not_served' => $d['rcode'] === 'SERVFAIL',",
+     "        'configured_not_served' => true,", None, 'PTPQ'),
+    ('MV43 Wiederholungsfenster ohne Reserve bis TW (E167)', DV, "    $end = min($start + VERIFY_PRE_WINDOW, $tw - VERIFY_PRE_RESERVE);",
+     "    $end = $start + VERIFY_PRE_WINDOW;", None, 'PTPQ'),
+    ('MV44 K aus einer früheren Runde als D (E165)', DS, "                [$k, $d] = $observe(true);", "                $d = $observe(true)[1];", None, 'PQ'),
+    ('MV45 Wiederholung trotz eindeutiger Beobachtung bzw. Serial-Entscheidung (E165)', DS,
+     "                return !verifyPreTransient($f, $k, $d);", "                return false;", None, 'PQ'),
+    ('MV46 connection_refused als vorübergehend (E166)', DV, "        'dns_timeout', 'process_timeout' => true,",
+     "        'dns_timeout', 'process_timeout', 'connection_refused' => true,", None, 'PTPQ'),
+    ('MV47 Wiederholungsrunde ohne frischen Konfigurationsnachweis (E165)', DS, "                [$k, $d] = $observe(true);",
+     "                [$k, $d] = $observe(false);", None, 'PQ'),
+    ('MV48 rndc status nicht auswertbar (Exit-Code ≠ 0) als vorübergehend (E166)', DV,
+     "        return $k['reason'] !== 'rndc_status_unparsable' && verifyConfigTransient($k['reason']);",
+     "        return verifyConfigTransient($k['reason']);", None, 'PTPQ'),
     # E160–E164 (Abschlussreview E159)
     ('MV34 ohne Sentinel – Entfernung ohne Nachweis am Endzustand (E160)', CL, "    if (!cleanupPlaceSentinels($txn, array_keys($candidates))) {",
      "    if (false) {", 'mv_e160_nested', None),

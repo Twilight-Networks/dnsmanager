@@ -827,6 +827,29 @@ Unlesbarkeit, Unbestimmbarkeit oder die Monotonie gegenüber einer ausgelieferte
 Übernahme (`effect = unchanged`), Reload wie bisher. Gemessen (Fall B): Nach dem Löschen der Datei liefert BIND die Zone
 weiter aus (auch nach einem Reload, „not loaded due to errors“), und eine ältere Datei wird danach ohne Einwand geladen
 („zone serial (50/100) has gone backwards“, DNS liefert Serial und Inhalt der älteren Datei) – deshalb Zeile 9.
+**Wiederholte Beobachtung bei vorübergehenden Ladezuständen (B-M1-1, E165–E168)** – Während BIND eine große Zone lädt,
+bleiben Abfragen vereinzelt aus, auch für unbeteiligte Zonen (Messung M1: Timeouts 100–345 ms nach dem Reload, die
+ladende Zone SERVFAIL bis ≈ 1,6 s bei 300 000 RR). Die Matrix oben bleibt unverändert; geändert ist nur, wie oft
+beobachtet wird. **E165:** Endet die erste Runde (K, D) in Zeile 2 oder 3 mit einem vorübergehenden Grund, wird mit der
+Rundenfolge des AS2b-Pollings (`verifyPoll`: sofort, dann 50, 100, 200, 400, 500 ms) erneut beobachtet. Jede weitere
+Runde ermittelt K mit einem frischen Nachweis und D mit einer eigenen Abfrage (ggf. eigener Kontrollabfrage); nichts
+wird aus früheren Runden übernommen. Entschieden wird ausschließlich mit K und D derselben, letzten Runde; das Polling
+endet, sobald sie nicht mehr vorübergehend ist (eindeutige Beobachtung, Serial-Entscheidung oder dauerhafter Grund) –
+eine nachgewiesene Serial-Ablehnung wird nie wiederholt. Eine unvollständige Runde (Schritt wegen der Frist nicht
+gestartet bzw. an der Abschnittsfrist abgebrochen) ergibt K bzw. D unbestimmt und nie eine Annahme. Der Dateizustand
+wird einmal bestimmt. **E166** (abschließend vorübergehend): K unbestimmbar mit `zone_count_mismatch`, `*_timeout`,
+`*_not_started`, `*_error`; D `dns_timeout`/`process_timeout`; `configured_not_served` nur bei SERVFAIL;
+`control_zone_not_served` nur bei Timeout bzw. SERVFAIL der Kontrollabfrage. Nicht vorübergehend (sofort wie bisher):
+`rndc_status_unparsable` (umfasst `rndc status` mit Exit-Code ≠ 0, BIND nicht erreichbar; während eines Ladevorgangs
+liefert `rndc status` nach M1 stets eine auswertbare Antwort), `*_rc`, `connection_refused`, REFUSED einer konfigurierten
+Zone, strukturelle Gründe der Kontrollzone, Elternzonen-Gründe, unerwartete Antworten, Zeilen 1, 4, 5 und alle
+Serial-Entscheidungen. **E167:** Fenster min(Beginn der Beobachtung + 6 s, TW − 10 s) – die 10 s Reserve decken Preflight
+3 s, Reload 5 s, Antwort 1 s und Nachlauf 1 s; die erste Runde läuft unverändert, die Wiederholungen unter einer
+Abschnittsfrist bis zum Fensterende (kein Prozess darüber hinaus); reicht die Restzeit nicht, bleibt es bei einer Runde.
+Prozess-, Agent- und Core-Timeouts unverändert. Die Wiederholung läuft unter der Agent-Sperre (wie die Nachverifikation
+von `conf_sync`). **E168:** `serial_check` enthält zusätzlich `rounds` und `elapsed_ms` (additiv; der Core prüft nur die
+Pflichtfelder). Modus `off` (keine Vorher-Prüfung), observe-/enforce-Semantik, Codes und HTTP-Status unverändert.
+
 **Monotonie ohne lokale Referenz** (Zeilen 6 und 8): Der Agent belegt nur, dass lokal weder Konfiguration noch eine
 ausgelieferte Zone existiert, und verhindert über Fencing verspätete Läufe; die Serial einer ungültigen Datei verwendet er
 nicht. Die Serial-Verantwortung liegt dann allein beim Core (E78: höher als DB-Serial und alle bestätigten, verifizierten
@@ -2076,7 +2099,11 @@ Reihenfolge: H2a → H2b → H2c (parallel zu H2b möglich) → H2d → AS → H
 | E162 | Dateiidentität (Symlink, Hardlink, Eigentümer) vor dem Ersetzen ermittelt und im Nachweis geprüft | umgesetzt (E128-PR) |
 | E163 | Wiederherstellung unterbrochener Cleanups unter der Agent-Sperre in allen Modi, fail-closed bei nicht eindeutigem Zustand | umgesetzt (E128-PR) |
 | E164 | Kandidatenbezogene Zuordnung eindeutiger Sentinel-Fehler, sonst alle behalten | umgesetzt (E128-PR) |
-| B-M1-1 | Befund: Während BIND eine große Zone lädt, können Abfragen an unbeteiligte Zonen ausbleiben; AS2a-`zone_sync` kann dann nach E103 Zeile 3 mit `served_state_unknown` ablehnen (fail-closed, Teilverteilung) | dokumentiert; bei der Planung von AS4 ausdrücklich zu berücksichtigen, sonst vor AS6 gesondert beheben |
+| E165 | (B-M1-1) Begrenzte erneute Beobachtung der Vorher-Prüfung von `zone_sync` bei vorübergehendem Grund (AS2b-Polling, frischer Nachweis und eigene Abfrage je Runde, Entscheidung aus derselben letzten Runde, Matrix E103 unverändert) | umgesetzt (B-M1-1) |
+| E166 | (B-M1-1) Abschließende Liste vorübergehender Gründe (Abschnitt 5f); `rndc status` nicht auswertbar bzw. Exit-Code ≠ 0, `connection_refused`, Serial-Entscheidungen nie | umgesetzt (B-M1-1) |
+| E167 | (B-M1-1) Fenster min(Beginn + 6 s, TW − 10 s), Abschnittsfrist für die Wiederholungen, sonst eine Runde | umgesetzt (B-M1-1) |
+| E168 | (B-M1-1) `serial_check.rounds` und `serial_check.elapsed_ms` (additiv) | umgesetzt (B-M1-1) |
+| B-M1-1 | Befund: Während BIND eine große Zone lädt, können Abfragen an unbeteiligte Zonen ausbleiben; AS2a-`zone_sync` kann dann nach E103 Zeile 3 mit `served_state_unknown` ablehnen (fail-closed, Teilverteilung) | behoben (E165–E168, vor AS6) |
 
 **Weitere offene Implementierungsdetails:** genaue Tabellen-/Spaltennamen und Codes;
 Einbeziehung `system/control reload` in das Fencing; Aufteilung des
@@ -2086,6 +2113,7 @@ Generators für `render_hash`; Entfernung der ungenutzten Tabelle `deployments` 
 
 | Datum | Änderung |
 |---|---|
+| 01.12.2026 | B-M1-1 behoben: begrenzte erneute Beobachtung der Vorher-Prüfung von `zone_sync` bei vorübergehenden Ladezuständen (E165–E168), Matrix E103, Serial-Prüfung und Fristen unverändert |
 | 02.12.2026 | Nachreview E160/E162: Festschreibpunkt vor jeder Löschung auch in der Wiederherstellung dauerhaft bestätigt (sonst keine Löschung); nicht auflösbare journal-Pfade ⇒ Referenzlage unbestimmt |
 | 01.12.2026 | Review E160–E164: Verzeichnis-fsync der endgültigen zones.conf vor dem Festschreibpunkt, Prüfsumme der endgültigen zones.conf im Journal und Prüfung vor jeder Löschung; Symlink-Prüfung am ursprünglichen Kandidatenpfad, relative file-Pfade in der Identitätsprüfung; getrennte Namensräume der Sicherungen |
 | 30.11.2026 | Abschlussreview E159: E160–E164 – Sentinel am ursprünglichen Pfad mit Wiederherstellungsbereich und Journal, Festschreibpunkt, vollständiger Vergleich ohne Maskierung, Dateiidentität, Wiederherstellung in allen Modi, Zuordnung der Sentinel-Fehler; Betriebsgrenze dokumentiert |

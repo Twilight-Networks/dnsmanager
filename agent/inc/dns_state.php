@@ -520,7 +520,9 @@ function dnsControlZoneState(array $config, array $proof): array {
     }
     $r = dnsQuery($config, $zone);
 
-    return ['state' => dnsAuthoritativeSoa($r, $zone) !== null ? 'ok' : 'not_served', 'zone' => $zone, 'queried' => $r['started'] === true];
+    // B-M1-1 (E166): rcode der Kontrollabfrage (Antwortcode bzw. timeout/error) für die Klassifikation
+    return ['state' => dnsAuthoritativeSoa($r, $zone) !== null ? 'ok' : 'not_served', 'zone' => $zone, 'queried' => $r['started'] === true,
+        'rcode' => $r['kind'] === 'response' ? $r['rcode'] : $r['kind']];
 }
 
 /**
@@ -612,6 +614,9 @@ function dnsServedState(array $config, string $zone, array $k, array $proof, ?ar
             }
         }
         $out['control'] = $c['state'];
+        if ($c['state'] === 'not_served') {
+            $out['control_rcode'] = $c['rcode'] ?? null;   // B-M1-1 (E166)
+        }
         if ($c['state'] === 'ok') {
             return ['state' => 'not_auth', 'reason' => 'refused_control_ok'] + $out;
         }
@@ -678,6 +683,17 @@ function dnsZoneFileState(array $config, string $zoneName, string $path): array 
 /**
  * Vorher-Prüfung nach E103 für zone_sync (unter dem Agent-flock, vor jeder Änderung).
  *
+ * B-M1-1 (E165–E168): Die erste Runde (Konfigurationsnachweis K, ausgelieferter Zustand D) läuft wie bisher. Ist sie
+ * nur vorübergehend unbestimmt (E166, z. B. während BIND eine große Zone lädt), wird innerhalb des Fensters
+ * min(Beginn + 6 s, TW − 10 s) erneut beobachtet (E167) – mit der Rundenfolge des AS2b-Pollings (verifyPoll), unter
+ * einer Abschnittsfrist bis zum Fensterende. Jede weitere Runde ermittelt K mit einem frischen Nachweis und D mit
+ * einer eigenen Abfrage (ggf. eigener Kontrollabfrage); nichts wird aus früheren Runden übernommen. Entschieden wird
+ * mit der unveränderten Matrix ausschließlich aus K und D derselben, letzten Runde; das Polling endet, sobald sie nicht
+ * mehr vorübergehend ist (eindeutige Beobachtung, Serial-Entscheidung oder dauerhafter Grund). Eine unvollständige
+ * Runde (Schritt wegen der Frist nicht gestartet) ergibt K bzw. D unbestimmt und damit nie eine Annahme. Reicht die
+ * Restzeit nicht, bleibt es bei einer Runde. Der Dateizustand wird einmal bestimmt (unter der Sperre unverändert).
+ * Bericht zusätzlich: rounds, elapsed_ms (E168).
+ *
  * @param int    $newSerial Serial der neuen Datei (named-checkzone)
  * @param string $newBytes  Inhalt der neuen Datei
  * @param mixed  $repair    Reparaturkennzeichen der Anfrage (Core-Admin-Operation, AS4) oder null
@@ -688,13 +704,33 @@ function dnsPreTransferCheck(array $config, string $mode, string $zoneName, int 
     $zone = dnsNormName($zoneName);
     $path = dnsManagedZonePath($config, $zoneName);
     $f = dnsZoneFileState($config, $zoneName, $path);
-    $proof = dnsConfigProof($config);
-    // E128 (E155): K prüft gegen denselben verwalteten Pfad wie der Dateizustand (Schreibweise der Anfrage)
-    $k = $zone === null ? ['state' => 'undeterminable', 'reason' => 'zone_name_invalid', 'ancestor' => null]
-        : dnsZoneConfigState($config, $zone, $proof, $path);
-    $d = ($zone === null || $f['state'] === 'unreadable' || $k['state'] === 'undeterminable')
-        ? ['state' => 'unknown', 'serial' => null, 'reason' => 'not_queried', 'rcode' => null, 'control' => null]
-        : dnsServedState($config, $zone, $k, $proof);
+    $t0 = microtime(true);   // Beginn der Beobachtung (Fenster und elapsed_ms, E167/E168)
+    // Eine Runde: K und D aus demselben Nachweis; $fresh erzwingt einen neuen Nachweis (Wiederholungsrunden, E165)
+    $observe = static function (bool $fresh) use ($config, $zone, $path, $f): array {
+        $proof = dnsConfigProof($config, $fresh);
+        // E128 (E155): K prüft gegen denselben verwalteten Pfad wie der Dateizustand (Schreibweise der Anfrage)
+        $k = $zone === null ? ['state' => 'undeterminable', 'reason' => 'zone_name_invalid', 'ancestor' => null]
+            : dnsZoneConfigState($config, $zone, $proof, $path);
+        $d = ($zone === null || $f['state'] === 'unreadable' || $k['state'] === 'undeterminable')
+            ? ['state' => 'unknown', 'serial' => null, 'reason' => 'not_queried', 'rcode' => null, 'control' => null]
+            : dnsServedState($config, $zone, $k, $proof);   // ohne Rundenspeicher: Kontrollabfrage je Runde
+        return [$k, $d];
+    };
+    [$k, $d] = $observe(false);
+    $rounds = 1;
+    // B-M1-1 (E165–E167): begrenzte erneute Beobachtung nur bei vorübergehendem Grund und ausreichender Restzeit
+    if (verifyPreTransient($f, $k, $d) && ($end = verifyPreDeadline($t0, agentWorkDeadline(), microtime(true))) !== null) {
+        agentWithSectionDeadline($end, static function () use ($end, $observe, $f, &$k, &$d, &$rounds): void {
+            verifyPoll($end, static function (int $n) use ($observe, $f, &$k, &$d, &$rounds): bool {
+                if ($n === 1) {
+                    return false;   // Runde 1 ist bereits beobachtet und vorübergehend: Wartezeit, dann Runde 2
+                }
+                [$k, $d] = $observe(true);
+                $rounds++;
+                return !verifyPreTransient($f, $k, $d);
+            });
+        });
+    }
 
     $report = [
         'mode' => $mode, 'decision' => 'accept', 'code' => null, 'row' => null,
@@ -703,6 +739,7 @@ function dnsPreTransferCheck(array $config, string $mode, string $zoneName, int 
         'config_state' => $k['state'], 'config_reason' => $k['reason'],
         'served_state' => $d['state'], 'served_serial' => $d['serial'], 'served_reason' => $d['reason'], 'served_rcode' => $d['rcode'],
         'cmp_file' => null, 'cmp_served' => null,
+        'rounds' => $rounds, 'elapsed_ms' => (int)round((microtime(true) - $t0) * 1000),   // B-M1-1 (E168)
     ];
     $result = static function (bool $allow, int $row, ?string $code, int $http, ?string $message, bool $idem = false) use (&$report): array {
         $report['row'] = $row;

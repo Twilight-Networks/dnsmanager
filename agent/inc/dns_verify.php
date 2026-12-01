@@ -39,6 +39,16 @@ const VERIFY_PREPROOF_MIN_REMAINING = 20.0;
 const VERIFY_PREPROOF_RESERVE = AGENT_CAP_CHECKCONF + AGENT_CAP_RNDC_RELOAD + VERIFY_RESPONSE_RESERVE + AGENT_PROC_KILL_MAX;
 /** Mindestrestzeit nach dem Vorabnachweis (Preflight + Reload + Antwortreserve); sonst wird das Ergebnis verworfen */
 const VERIFY_PREPROOF_AFTER_MIN = AGENT_CAP_CHECKCONF + AGENT_CAP_RNDC_RELOAD + VERIFY_RESPONSE_RESERVE;
+/**
+ * B-M1-1 (E167): Höchstdauer der Beobachtung in der Vorher-Prüfung von zone_sync ab ihrem Beginn (erste Runde
+ * eingeschlossen); Wiederholungen nur bei vorübergehendem Grund (E166).
+ */
+const VERIFY_PRE_WINDOW = 6.0;
+/**
+ * B-M1-1 (E167): Zeit, die bis TW in jedem Fall für die Schritte nach der Vorher-Prüfung frei bleibt (Preflight 3 s +
+ * Reload 5 s + Antwortreserve 1 s + Nachlauf eines abgebrochenen Prozesses 1 s = 10 s, wie VERIFY_PREPROOF_RESERVE).
+ */
+const VERIFY_PRE_RESERVE = VERIFY_PREPROOF_RESERVE;
 /** Gründe von D, die sich innerhalb des Aufrufs nicht ändern (Konfiguration der Kontrollzone bzw. Eltern-ACL) */
 const VERIFY_D_STRUCTURAL = ['control_zone_missing', 'control_zone_own_acl', 'control_zone_managed', 'refused_with_parent'];
 
@@ -60,6 +70,50 @@ function verifyPollDeadline(float $reloadEnd, float $tw): float {
 function verifyConfigTransient(?string $reason): bool {
     return $reason !== null && ($reason === 'zone_count_mismatch' || $reason === 'rndc_status_unparsable'
         || preg_match('/_(timeout|not_started|error)$/D', $reason) === 1);
+}
+
+/**
+ * B-M1-1 (E166, rein): Ist eine Beobachtung der Vorher-Prüfung (E103) nur vorübergehend unbestimmt – typisch während
+ * BIND eine große Zone lädt (Messung M1)? Abschließend:
+ *   - K unbestimmbar mit vorübergehendem Grund (verifyConfigTransient: zone_count_mismatch, *_timeout, *_not_started,
+ *     *_error); nicht: rndc_status_unparsable – dnsConfigProof meldet so auch rndc status mit Exit-Code ≠ 0 (BIND nicht
+ *     erreichbar); während eines Ladevorgangs liefert rndc status nach Messung M1 stets eine auswertbare Antwort –, *_rc,
+ *     Format, nicht unterstützte Kontexte;
+ *   - D unknown mit dns_timeout bzw. process_timeout (keine Antwort), configured_not_served nur bei SERVFAIL (die
+ *     konfigurierte Zone lädt noch), control_zone_not_served nur, wenn die Kontrollabfrage mit Timeout bzw. SERVFAIL
+ *     endete.
+ * Nicht vorübergehend (sofortige Entscheidung wie bisher): Datei unlesbar (Zeile 1), connection_refused, REFUSED einer
+ * konfigurierten Zone, strukturelle Gründe der Kontrollzone, Elternzonen-Gründe, unerwartete Antworten, Widersprüche
+ * (Zeilen 4, 5) und jede eindeutige Beobachtung (Serial-Entscheidung, Zeilen 6–11). Ein vorübergehender Grund
+ * rechtfertigt nur eine erneute Beobachtung, nie eine Annahme.
+ */
+function verifyPreTransient(array $f, array $k, array $d): bool {
+    if ($f['state'] === 'unreadable') {
+        return false;
+    }
+    if ($k['state'] === 'undeterminable') {
+        return $k['reason'] !== 'rndc_status_unparsable' && verifyConfigTransient($k['reason']);
+    }
+    if ($d['state'] !== 'unknown') {
+        return false;
+    }
+
+    return match ($d['reason']) {
+        'dns_timeout', 'process_timeout' => true,
+        'configured_not_served' => $d['rcode'] === 'SERVFAIL',
+        'control_zone_not_served' => in_array($d['control_rcode'] ?? null, ['timeout', 'SERVFAIL'], true),
+        default => false,
+    };
+}
+
+/**
+ * B-M1-1 (E167, rein): Ende des Wiederholungsfensters der Vorher-Prüfung oder null (keine weitere Runde):
+ * min(Beginn + 6 s, TW − 10 s); null, wenn es nicht nach jetzt liegt.
+ */
+function verifyPreDeadline(float $start, float $tw, float $now): ?float {
+    $end = min($start + VERIFY_PRE_WINDOW, $tw - VERIFY_PRE_RESERVE);
+
+    return $end > $now ? $end : null;
 }
 
 /** Wurde ein Schritt wegen der Frist nicht gestartet (Runde unvollständig)? */

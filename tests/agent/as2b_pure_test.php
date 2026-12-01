@@ -21,6 +21,10 @@
  *   L  Abläufe verifyLoaded()/verifyRemoved() mit Antwortfolgen (kein Übertrag über Runden, R4, E122)
  *   BU Vorabnachweis im Cleanup: Eintrittsschwelle 20 s knapp unter-/oberhalb, maximaler Zeitverbrauch, Restzeit danach
  *   V  AS4b: verifyLoadedOnce() (eine Runde ohne Polling für zones/zone_verify) und served_serial bei still_served im Cleanup
+ *   PT B-M1-1 (E166/E167, rein): vorübergehende Gründe der Vorher-Prüfung, Fensterende der Wiederholung
+ *   PQ B-M1-1 (E165–E168): Vorher-Prüfung dnsPreTransferCheck() mit deterministischen Antwortfolgen (Ersatz-dig/-rndc,
+ *      eigener Prozess mit gesteuerter Restzeit): Wiederholung, Abbruch bei eindeutiger Beobachtung bzw. Serial-
+ *      Entscheidung, frischer Nachweis und eigene Kontrollabfrage je Runde, Frist und Reserve, unvollständige Runde
  *
  * Aufruf (root, Test-VM): php tests/agent/as2b_pure_test.php [<Checkout>] [<Gruppen, z. B. BWPDLDRFNCSLVBU>]
  * Exit-Code 0 nur ohne Fehlschlag.
@@ -63,6 +67,57 @@ if (run('W')) {
     t('W03 Reload-Ende nach TW − 1 s ⇒ Fensterende vor Reload-Ende', verifyPollDeadline(100.0, 100.5) < 100.0);
     t('W04 Reserve Vorabnachweis = Preflight + Reload + Antwort + Nachlauf', VERIFY_PREPROOF_RESERVE === 10.0 && VERIFY_PREPROOF_AFTER_MIN === 9.0
         && VERIFY_PREPROOF_MIN_REMAINING === 20.0, VERIFY_PREPROOF_RESERVE . '/' . VERIFY_PREPROOF_AFTER_MIN);
+}
+
+// ---------------------------------------------------------------- PT: B-M1-1 Klassifikation und Fenster (rein)
+if (run('PT')) {
+    $fOk = ['state' => 'valid'];
+    $kY = ['state' => 'yes', 'reason' => null];
+    $kN = ['state' => 'no', 'reason' => null];
+    $kU = static fn (string $r): array => ['state' => 'undeterminable', 'reason' => $r];
+    $dX = static fn (string $reason, ?string $rc, ?string $ctl = null): array => ['state' => 'unknown', 'serial' => null, 'reason' => $reason, 'rcode' => $rc,
+        'control' => $ctl === null ? null : 'not_served'] + ($ctl === null ? [] : ['control_rcode' => $ctl]);
+    $vec = [
+        // [Erwartung, f, k, d, Bezeichnung]
+        [true, $fOk, $kY, $dX('dns_timeout', 'timeout'), 'D Timeout'],
+        [true, $fOk, $kY, $dX('process_timeout', 'timeout'), 'D Prozess-Timeout'],
+        [true, $fOk, $kY, $dX('configured_not_served', 'SERVFAIL'), 'konfiguriert, SERVFAIL (lädt)'],
+        [false, $fOk, $kY, $dX('configured_not_served', 'REFUSED'), 'konfiguriert, REFUSED (ACL)'],
+        [false, $fOk, $kY, $dX('configured_not_served', 'NOERROR'), 'konfiguriert, ohne SOA'],
+        [true, $fOk, $kN, $dX('control_zone_not_served', 'REFUSED', 'timeout'), 'Kontrollabfrage Timeout'],
+        [true, $fOk, $kN, $dX('control_zone_not_served', 'REFUSED', 'SERVFAIL'), 'Kontrollabfrage SERVFAIL'],
+        [false, $fOk, $kN, $dX('control_zone_not_served', 'REFUSED', 'REFUSED'), 'Kontrollabfrage REFUSED'],
+        [false, $fOk, $kN, $dX('control_zone_missing', 'REFUSED'), 'Kontrollzone fehlt'],
+        [false, $fOk, $kN, $dX('control_zone_own_acl', 'REFUSED'), 'Kontrollzone eigene ACL'],
+        [false, $fOk, $kN, $dX('control_zone_managed', 'REFUSED'), 'Kontrollzone verwaltet'],
+        [false, $fOk, $kN, $dX('refused_with_parent', 'REFUSED'), 'REFUSED mit Elternzone'],
+        [false, $fOk, $kN, $dX('parent_answer_unexpected', 'NOERROR'), 'Elternantwort unerwartet'],
+        [false, $fOk, $kN, $dX('answer_unexpected', 'NOERROR'), 'Antwort unerwartet'],
+        [false, $fOk, $kY, $dX('connection_refused', 'conn_refused'), 'Verbindung abgewiesen (BIND nicht erreichbar)'],
+        [false, $fOk, $kY, $dX('dig_not_started', 'error'), 'dig nicht gestartet (Frist)'],
+        [true, $fOk, $kU('zone_count_mismatch'), $dX('not_queried', null), 'K Zonenzahl abweichend'],
+        [true, $fOk, $kU('rndc_status_timeout'), $dX('not_queried', null), 'K rndc status Timeout'],
+        [true, $fOk, $kU('checkconf_list_not_started'), $dX('not_queried', null), 'K nicht gestartet'],
+        [false, $fOk, $kU('rndc_status_rc'), $dX('not_queried', null), 'K rndc status Exit-Code ≠ 0'],
+        [false, $fOk, $kU('rndc_status_unparsable'), $dX('not_queried', null), 'K rndc status nicht auswertbar (auch Exit-Code ≠ 0)'],
+        [false, $fOk, $kU('views_present'), $dX('not_queried', null), 'K Views'],
+        [false, $fOk, $kU('checkconf_print_rc'), $dX('not_queried', null), 'K Konfiguration ungültig'],
+        [false, ['state' => 'unreadable'], $kU('zone_count_mismatch'), $dX('not_queried', null), 'Datei unlesbar (Zeile 1)'],
+        [false, $fOk, $kY, ['state' => 'served', 'serial' => 5, 'reason' => null, 'rcode' => 'NOERROR', 'control' => null], 'eindeutig served'],
+        [false, $fOk, $kN, ['state' => 'not_auth', 'serial' => null, 'reason' => 'refused_control_ok', 'rcode' => 'REFUSED', 'control' => 'ok'], 'eindeutig not_auth'],
+    ];
+    $bad = [];
+    foreach ($vec as [$exp, $f, $k, $d, $label]) {
+        if (verifyPreTransient($f, $k, $d) !== $exp) {
+            $bad[] = $label;
+        }
+    }
+    t('PT01 E166: vorübergehende Gründe abschließend (Timeout, SERVFAIL der konfigurierten Zone, Kontrollabfrage Timeout/SERVFAIL, K vorübergehend); alle übrigen nicht',
+        $bad === [], implode(', ', $bad));
+    t('PT02 E167: Fensterende min(Beginn + 6 s, TW − 10 s); nicht nach jetzt ⇒ keine Wiederholung',
+        verifyPreDeadline(100.0, 124.0, 100.1) === 106.0 && verifyPreDeadline(100.0, 112.0, 100.1) === 102.0
+        && verifyPreDeadline(100.0, 110.0, 100.1) === null && verifyPreDeadline(100.0, 124.0, 106.0) === null
+        && VERIFY_PRE_RESERVE === AGENT_CAP_CHECKCONF + AGENT_CAP_RNDC_RELOAD + VERIFY_RESPONSE_RESERVE + AGENT_PROC_KILL_MAX);
 }
 
 // ---------------------------------------------------------------- P: Polling-Steuerung (simulierte Uhr)
@@ -486,6 +541,8 @@ case "$l" in
   slowrefused) sleep 0.25; hdr REFUSED qr 0 0 ;;
   servfail) hdr SERVFAIL qr 0 0 ;;
   timeout) sleep 5 ;;
+  dnstimeout) printf ';; communications error to 127.0.0.1#53: timed out\n' ;;
+  connrefused) printf ';; communications error to 127.0.0.1#53: connection refused\n' ;;
   soa:*) s=${l#soa:}; hdr NOERROR "qr aa" 1 0; printf ';; ANSWER SECTION:\n%s.\t300\tIN\tSOA\tns.%s. h.%s. %s 3600 900 604800 300\n\n' "$n" "$n" "$n" "$s" ;;
   nx:*) p=${l#nx:}; hdr NXDOMAIN "qr aa" 0 1; printf ';; AUTHORITY SECTION:\n%s.\t300\tIN\tSOA\tns.%s. h.%s. 1 3600 900 604800 300\n\n' "$p" "$p" "$p" ;;
 esac
@@ -519,6 +576,7 @@ echo "$*" >> $D/rndc.log
 f=$D/rndc.seq
 c=$(cat "$f.ptr" 2>/dev/null || echo 0); c=$((c+1)); echo $c > "$f.ptr"
 t=$(wc -l < "$f"); i=$c; [ $i -gt $t ] && i=$t
+[ -f $D/rndc.rc ] && { echo "rndc: connect failed: 127.0.0.1#953: connection refused"; exit $(cat $D/rndc.rc); }
 printf 'number of zones: %s (0 automatic)\nserver is up and running\n' "$(sed -n "${i}p" "$f")"
 exit 0
 SH;
@@ -542,6 +600,7 @@ $scene = static function (array $zones, array $seqs, array $rndcSeq = [], int $f
     }
     @unlink("$fake/checkconf.sleep");
     @unlink("$fake/rndc.sleep");
+    @unlink("$fake/rndc.rc");
     $zones['ctl.test'] ??= "$tmp/ctl/db.ctl.test";
     $l = '';
     $px = "options {\n\tdirectory \"$tmp/cache\";\n};\n";
@@ -804,6 +863,84 @@ if (run('BU') && $linux) {
         && $r['wall'] > 8.4, sprintf('wall=%.2f rem=%.2f', $r['wall'] ?? -1, $r['rem'] ?? -1));
     $r = $bu(14.5, null, null);   // Restzeit ≈ 9,5 s (Sperre spät erhalten)
     t('BU06 späte Sperre ⇒ übersprungen', ($r['proof']['state'] ?? null) === 'skipped', json_encode($r['proof'] ?? $r));
+}
+
+// ---------------------------------------------------------------- PQ: B-M1-1 Vorher-Prüfung mit Antwortfolgen
+if (run('PQ') && $linux) {
+    $za = "$tmp/zones/db.a.test";
+    // Ein Aufruf von dnsPreTransferCheck() in einem eigenen Prozess; $elapsed steuert die Restzeit bis TW (24 s)
+    $pq = static function (string $zone, int $new, float $elapsed = 0.0, string $mode = 'enforce') use ($fcfg, $root): array {
+        $code = '$_SERVER["REQUEST_TIME_FLOAT"] = microtime(true) - ' . $elapsed . ';'
+            . 'function safeZoneName(string $n): string { return preg_replace("/[^a-zA-Z0-9._\\-]/", "_", $n); }'
+            . 'require ' . var_export("$root/agent/inc/file_utils.php", true) . ';'
+            . 'require ' . var_export("$root/agent/inc/serial.php", true) . ';'
+            . 'require ' . var_export("$root/agent/inc/dns_verify.php", true) . ';'
+            . '$t0 = microtime(true); $r = dnsPreTransferCheck(' . var_export($fcfg, true) . ', ' . var_export($mode, true) . ', '
+            . var_export($zone, true) . ', ' . $new . ', "neu", null);'
+            . '$r["wall"] = microtime(true) - $t0; $r["rem"] = agentRemaining(); echo json_encode($r);';
+        $out = shell_exec('php -r ' . escapeshellarg($code) . ' 2>&1');
+        return json_decode((string)$out, true) ?: ['raw' => $out, 'report' => []];
+    };
+    $sum = static fn (array $r): string => json_encode(['allow' => $r['allow'] ?? null, 'code' => $r['code'] ?? null,
+        'row' => $r['report']['row'] ?? null, 'rounds' => $r['report']['rounds'] ?? null, 'ms' => $r['report']['elapsed_ms'] ?? null,
+        'k' => $r['report']['config_reason'] ?? null, 'd' => $r['report']['served_reason'] ?? null, 'wall' => round($r['wall'] ?? -1, 2),
+        'rem' => round($r['rem'] ?? -1, 2), 'raw' => isset($r['raw']) ? substr((string)$r['raw'], 0, 200) : null]);
+    $scene(['a.test' => $za], ['a.test' => ['dnstimeout', 'dnstimeout', 'soa:5']]);
+    $r = $pq('a.test', 6);
+    t('PQ01 Ladefenster: Timeout, Timeout, SOA ⇒ Annahme erst nach eindeutiger Runde 3 (Zeile 10), K je Runde frisch, Bericht rounds/elapsed_ms',
+        ($r['allow'] ?? null) === true && $r['report']['row'] === 10 && $r['report']['rounds'] === 3 && $r['report']['served_serial'] === 5
+        && $r['report']['cmp_served'] === 'newer' && is_int($r['report']['elapsed_ms']) && $count('dig', 'a.test') === 3
+        && $count('rndc') === 3 && $count('checkconf', "-l $tmp/named.conf") === 3, $sum($r));
+    $scene(['a.test' => $za], ['a.test' => ['servfail']]);
+    $r = $pq('a.test', 6, 12.5);   // TW − 10 s liegt 1,5 s voraus
+    t('PQ02 dauerhaft SERVFAIL ⇒ 503 served_state_unknown (Zeile 3) am Fensterende, Reserve ≥ 10 s eingehalten',
+        ($r['allow'] ?? null) === false && $r['code'] === 'served_state_unknown' && $r['report']['row'] === 3 && $r['report']['rounds'] >= 3
+        && $r['wall'] < 1.8 && $r['rem'] >= VERIFY_PRE_RESERVE - 0.3, $sum($r));
+    $scene(['a.test' => $za], ['a.test' => ['connrefused', 'soa:5']]);
+    $r = $pq('a.test', 6);
+    t('PQ03 Verbindung abgewiesen (BIND nicht erreichbar) ⇒ sofort 503, keine Wiederholung', ($r['allow'] ?? null) === false
+        && $r['report']['row'] === 3 && $r['report']['rounds'] === 1 && $count('dig', 'a.test') === 1, $sum($r));
+    $scene(['a.test' => $za], ['a.test' => ['servfail', 'soa:9', 'soa:5']]);
+    $r = $pq('a.test', 6);
+    t('PQ04 SERVFAIL, dann SOA 9 > neue Serial 6 ⇒ 409 stale_serial in Runde 2, keine weitere Runde', ($r['allow'] ?? null) === false
+        && $r['code'] === 'stale_serial' && $r['http'] === 409 && $r['report']['rounds'] === 2 && $count('dig', 'a.test') === 2, $sum($r));
+    $scene(['a.test' => $za], ['a.test' => ['soa:4']]);
+    $r = $pq('a.test', 6);
+    t('PQ05 eindeutig in Runde 1 ⇒ eine Runde, keine Wiederholung (Normalfall)', ($r['allow'] ?? null) === true && $r['report']['rounds'] === 1
+        && $count('dig') === 1 && $r['wall'] < 1.0, $sum($r));
+    @unlink("$tmp/zones/db.b.test");   // neue Zone: keine verwaltete Datei (andere Gruppen legen sie ggf. an)
+    $scene([], ['b.test' => ['refused'], 'ctl.test' => ['dnstimeout', 'soa:1']]);
+    $r = $pq('b.test', 1);
+    t('PQ06 neue Zone, Kontrollabfrage Timeout ⇒ Runde 2 mit eigener Kontrollabfrage ⇒ not_auth, Neuinstallation (Zeile 6)',
+        ($r['allow'] ?? null) === true && $r['report']['row'] === 6 && $r['report']['rounds'] === 2 && $count('dig', 'ctl.test') === 2
+        && $count('dig', 'b.test') === 2, $sum($r));
+    $scene([], ['b.test' => ['refused'], 'ctl.test' => ['refused']]);
+    $r = $pq('b.test', 1);
+    t('PQ07 Kontrollabfrage REFUSED ⇒ sofort 503 (nicht vorübergehend)', ($r['allow'] ?? null) === false && $r['report']['rounds'] === 1
+        && $r['report']['served_reason'] === 'control_zone_not_served', $sum($r));
+    $scene(['a.test' => $za], ['a.test' => ['soa:5']], [9, 2]);   // Zonenzahl zuerst abweichend (9 ≠ 2)
+    $r = $pq('a.test', 6);
+    t('PQ08 K vorübergehend (Zonenzahl) ⇒ Runde 2 mit frischem Nachweis ⇒ Annahme; K und D aus derselben Runde',
+        ($r['allow'] ?? null) === true && $r['report']['rounds'] === 2 && $r['report']['config_state'] === 'yes' && $count('rndc') === 2
+        && $count('dig', 'a.test') === 1, $sum($r));
+    $scene(['a.test' => $za], ['a.test' => ['soa:5']]);
+    file_put_contents("$fake/rndc.rc", '1');
+    $r = $pq('a.test', 6);
+    t('PQ09 rndc status Exit-Code ≠ 0 (BIND gestört) ⇒ sofort 503 (Zeile 2), keine Wiederholung', ($r['allow'] ?? null) === false
+        && $r['report']['row'] === 2 && $r['report']['config_reason'] === 'rndc_status_unparsable' && $r['report']['rounds'] === 1 && $count('rndc') === 1, $sum($r));
+    $scene(['a.test' => $za], ['a.test' => ['servfail', 'soa:5']]);
+    $r = $pq('a.test', 6, 14.5);   // TW − 10 s bereits erreicht
+    t('PQ10 Restzeit reicht nicht ⇒ genau eine Runde, Ergebnis wie bisher (503)', ($r['allow'] ?? null) === false && $r['report']['rounds'] === 1
+        && $count('dig', 'a.test') === 1, $sum($r));
+    $scene(['a.test' => $za], ['a.test' => ['servfail', 'timeout', 'soa:5']]);
+    $r = $pq('a.test', 6, 13.0);   // Fenster ≈ 1 s: Runde 2 (dig hängt) wird an der Abschnittsfrist abgebrochen
+    t('PQ11 unvollständige Runde am Fensterende ⇒ keine Annahme (503), Abbruch an der Abschnittsfrist, Reserve eingehalten',
+        ($r['allow'] ?? null) === false && $r['code'] === 'served_state_unknown' && $r['report']['rounds'] === 2 && $count('dig', 'a.test') === 2
+        && $r['wall'] < 2.2 && $r['rem'] >= VERIFY_PRE_RESERVE - 1.2, $sum($r));
+    $scene(['a.test' => $za], ['a.test' => ['servfail', 'soa:9']]);
+    $r = $pq('a.test', 6, 0.0, 'observe');
+    t('PQ12 observe: Wiederholung wie enforce, Serial-Entscheidung mit unveränderter observe-Semantik (would_reject)',
+        ($r['allow'] ?? null) === true && $r['code'] === 'stale_serial' && $r['report']['decision'] === 'would_reject' && $r['report']['rounds'] === 2, $sum($r));
 }
 
 exec('rm -rf ' . escapeshellarg($tmp));
