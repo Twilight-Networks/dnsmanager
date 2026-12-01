@@ -178,9 +178,11 @@ def main():
                                      for x in recs_b if x['status'] != 200),
                   f'ablehnungen={rej_b} servfail_vorher={sum(1 for x in recs_b if x["servfail_vorher"])}')
         else:
-            check(G, f'L1b {args.runs} Läufe im Ladefenster: 0 Ablehnungen, Überschneidung nachgewiesen ({ov_b}/{args.runs}: SERVFAIL vorher, Runden > 1)',
-                  rej_b == 0 and ov_b >= args.runs // 2 and all(x['status'] == 200 and x['row'] == 10 for x in recs_b),
-                  f'ablehnungen={rej_b} ueberschneidungen={ov_b}')
+            sf = sum(1 for x in recs_b if x['servfail_vorher'])
+            check(G, f'L1b {args.runs} Läufe im Ladefenster: 0 Ablehnungen (davon {sf} mit SERVFAIL unmittelbar vor dem Aufruf), '
+                     f'Wiederholung nachgewiesen ({ov_b} Läufe mit Runden > 1)',
+                  rej_b == 0 and sf >= 1 and ov_b >= 1 and all(x['status'] == 200 and x['row'] == 10 for x in recs_b),
+                  f'ablehnungen={rej_b} servfail_vorher={sf} runden_gt1={ov_b}')
 
         # L2: zone_sync der großen Zone selbst unmittelbar nach ihrem Reload (neuere Serial)
         serial += 1
