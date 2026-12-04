@@ -1693,9 +1693,9 @@ regulären Monitoring-Cron seit S5).
   DB-Serial (E145).
 - **Restore-Abgleich (S6, simuliert):** H eines Agenten wurde mit `raise` über die nächste Lauf-ID angehoben;
   `fence_admin-cli.php` meldet den Restore-Befund, der Core startet keinen Lauf (E81), es gibt keinen schreibenden
-  Agent-Aufruf; nach `raise-runs` folgt ein regulärer Lauf. Es wurde **kein** tatsächlicher Datenbank-Restore und keine
-  Probe-Wiederherstellung des S0-Dumps durchgeführt; das Verfahren in `AGENT_FENCING.md` Abschnitt 10 ist damit nur in
-  seinem Fencing-Teil praktisch belegt.
+  Agent-Aufruf; nach dem Fencing-Lauf-ID-Abgleich mit `raise-runs` folgt ein regulärer Lauf. Es wurde **kein**
+  tatsächlicher Datenbank-Restore und keine Probe-Wiederherstellung des S0-Dumps durchgeführt; das Verfahren in
+  `AGENT_FENCING.md` Abschnitt 10 ist damit nur in seinem Fencing-Teil praktisch belegt.
 - **`enforce`-Negativnachweis (S7 ns2, S8 ns1):** direkte `zone_sync`-Anfrage mit eindeutig veraltetem Token und
   byte-gleichem Inhalt: HTTP 409 `stale_fence`, `decision = reject`, `effect = none`; alle Dateien unter `/etc/bind`
   unverändert (Hash, Größe, mtime), kein Reload, H und ausgelieferte Serial unverändert, im Core weder Lauf noch Journal-
@@ -1737,6 +1737,9 @@ Datei-, ausgelieferte und DB-Serial je Zone gleich; keine ausstehenden Änderung
 regulär verfügbar (Publish-Sperre nicht gesetzt). Die Lauf-IDs 40–45 sind durch die Restore-Simulation bewusst
 übersprungen.
 
+**Abschließende Kennzahlen AS6:** 18 registrierte Publish-Läufe (Lauf-IDs 32–39 und 46–55), 291 Serial-Referenzen (IDs
+1–291 lückenlos), keine Referenzverluste (`loss` 0), keine offenen Intents.
+
 **Betriebshinweise und akzeptierte Grenzen** (keine neuen Entscheidungen):
 - `would_reject` in einem `agent_check` ist die Entscheidung der Serial-Prüfung des Agenten; in `observe` wird die Zone
   trotzdem übernommen, maßgeblich für die Wirkung sind `zone_effect` und die Fencing-Entscheidung. Erst `enforce` lehnt
@@ -1745,10 +1748,12 @@ regulär verfügbar (Publish-Sperre nicht gesetzt). Die Lauf-IDs 40–45 sind du
   Nachverifikation, Referenz `no_report` (E146/D18).
 - Jede Zonenlöschung setzt `bind_dirty`; der nächste Publish All baut alle Zonen neu auf und erhöht dabei regulär alle
   Serials ohne inhaltliche Änderung.
-- Die Publish-Sperre nach E152 wirkt nur im tatsächlich genutzten Web-PHP (OPcache) und erst nach Ende laufender
-  Veröffentlichungen; sie ist aus dem Webkontext nachzuweisen (`AGENT_FENCING.md` Abschnitt 10).
-- H wird nur monoton fortgeschrieben; ein Restore-Abgleich erfolgt ausschließlich über
-  `fence_admin-cli.php raise-runs`.
+- Die Publish-Sperre nach E152 gilt global für alle Zonen und alle Veröffentlichungspfade. Ihre Wirksamkeit ist im
+  tatsächlich genutzten Web-SAPI nachzuweisen: Web-OPcache auffrischen, Nachweis aus dem Webkontext, und erst nach Ende
+  laufender Veröffentlichungen gilt sie als wirksam (`AGENT_FENCING.md` Abschnitt 10).
+- H wird nur monoton fortgeschrieben. Der Fencing-Lauf-ID-Abgleich nach einem Restore erfolgt ausschließlich über
+  `fence_admin-cli.php raise-runs`; der vollständige Restore-Abgleich umfasst zusätzlich den Serial-Abgleich und die
+  Publish-Sperre nach E152 (`AGENT_FENCING.md` Abschnitt 10).
 - Weiterhin gilt die Betriebsgrenze externer BIND-Reloads außerhalb der Agent-Sperre während gesetzter Sentinels
   (E160, `AGENT_FENCING.md` Abschnitt 8a).
 - Die Weboberfläche bietet keinen Einzelzonen-Publish; der Einzelzonenpfad steht nur über das Administratorskript
@@ -1897,7 +1902,11 @@ erkennbar); Abhilfe durch Anheben des `AUTO_INCREMENT`.
 
 **L3 (E17):** geladene SOA-Serial per autoritativer DNS-Abfrage an den lokalen BIND (`allow-query` umfasst
 127.0.0.1); keine Erweiterung der sudoers-Rechte (heute nur `rndc reload` und `rndc status`).
-**[offen]**: ob die Abfrage im Agenten oder im Monitoring erfolgt.
+Umgesetzt im Agenten (bisher als **[offen]** geführt): Die Abfrage per `dig +norec @127.0.0.1` erfolgt in der
+Zustandsprüfung vor der Übernahme (AS2a, Abschnitt 5f), in der Nachverifikation von `conf_sync` und im Nachweis der
+Entfernung im Cleanup (AS2b, Abschnitt 5g). Das Monitoring fragt nicht selbst per DNS ab, sondern ruft den lesenden
+Agent-Endpunkt `zones/zone_verify` auf (AS4b, E109) und speichert das Ergebnis in `zone_server_verification`. Die
+sudoers-Rechte sind unverändert. Im Betrieb mit AS6 abgenommen (Abschnitt 5m).
 
 **Einführung:** (1) Agent zeichnet nur auf, (2) Web sendet Token und Hashes, (3) Erzwingen, zuerst ns2. Auf der
 Testinstallation in AS6 (S0–S9) so durchgeführt und abgenommen (Abschnitt 5m); allgemeines Verfahren für weitere
@@ -2241,6 +2250,7 @@ Generators für `render_hash`; Entfernung der ungenutzten Tabelle `deployments` 
 
 | Datum | Änderung |
 |---|---|
+| 04.12.2026 | Review PR #113: `AGENT_FENCING.md` Abschnitt 11 um Geltungsbereich und Voraussetzungen (E152 ab AS4b, E118 vor Agent-Updates, keine Fachänderungen und ausgesetztes Monitoring während Migration und Code-Update, kein Moduswechsel während laufender Veröffentlichungen), die Freigabebedingungen vor der Wiederaufnahme des Publish-Betriebs sowie Abbruch und Rückfall ergänzt; Abschnitt 11 (L3) auf den umgesetzten Stand gebracht; in 5m die Publish-Sperre und den Fencing-Lauf-ID-Abgleich präzisiert und die abschließenden Kennzahlen ergänzt; keine neuen Entscheidungen |
 | 04.12.2026 | AS7: Abschnitt 5m (betriebliche Einführung AS6 mit den Stufen S0–S9, AS5-Abnahmestufen 2–4 nach E141, funktionale Nachweise, Stabilitätsphasen, End-to-End-Konsistenz, Rückbau, Endzustand der Testinstallation, Betriebshinweise); Abschnitte 0, 5j, 11, 18 und Register E141 nachgeführt; Meilenstein AS abgeschlossen; keine neuen Entscheidungen |
 | 01.12.2026 | B-M1-1 behoben: begrenzte erneute Beobachtung der Vorher-Prüfung von `zone_sync` bei vorübergehenden Ladezuständen (E165–E168), Matrix E103, Serial-Prüfung und Fristen unverändert |
 | 02.12.2026 | Nachreview E160/E162: Festschreibpunkt vor jeder Löschung auch in der Wiederherstellung dauerhaft bestätigt (sonst keine Löschung); nicht auflösbare journal-Pfade ⇒ Referenzlage unbestimmt |

@@ -390,26 +390,58 @@ Allgemeines Verfahren für eine Installation, abgeleitet aus der abgenommenen Ei
 [`ARCHITECTURE_HISTORY.md`](ARCHITECTURE_HISTORY.md) Abschnitt 5m. Diese Werte sind Abnahmewerte und keine Vorgaben;
 jede Installation ermittelt ihre eigenen. Jeder Schritt wird erst nach Prüfung des vorherigen begonnen.
 
+**Geltungsbereich und Voraussetzungen:**
+- Die Publish-Sperre nach E152 (Abschnitt 10) wirkt erst ab dem AS4b-Codestand (`156f934`) der Oberfläche. Bei einem
+  älteren Ausgangsstand darf ihre Wirksamkeit nicht ungeprüft vorausgesetzt werden: Veröffentlichungen dann auf anderem
+  Weg sicher unterbinden (z. B. Webserver der Oberfläche und der DynDNS-API anhalten) und dies nachweisen, bis der Code
+  aktualisiert und die Sperre aus dem Webkontext nachgewiesen ist.
+- Vor jedem Update des Agent-Codes muss `api_config.php` jedes Agenten ausdrücklich `fencing_mode = 'off'` enthalten
+  (E118, Abschnitt 9); sonst sperrt der neue Agent jeden Aufruf mit `fence_misconfigured`.
+- Während Migration und Codeaktualisierung sind konkurrierende Fachänderungen auszuschließen, einschließlich DynDNS
+  (die Sperre verhindert nur Veröffentlichungen, nicht das Festschreiben von Änderungen): organisatorisch oder durch
+  Anhalten des Webservers der Oberfläche und der DynDNS-API (wie beim Restore, Abschnitt 10).
+- Jeder Wechsel des Fencing-Modus erfolgt nur, wenn keine Veröffentlichung läuft
+  (`SELECT IS_USED_LOCK('dnsmanager_publish_all')` liefert NULL, kein Lauf mit Status `running`).
+
+**Schritte:**
 1. **Sicherung:** Datenbank-Dump, `/etc/bind`, `/etc/dnsmanager` (Rechte notieren), vorhandene H-Dateien nur als Beleg
    (nie zum späteren Zurückspielen), Prüfsummen.
-2. **Publish-Sperre** nach Abschnitt 10 setzen und aus dem Webkontext nachweisen.
-3. **Schema** auf den Stand des Zielcodes migrieren (`sql/migrations/README.md`), mit dem Skript des Zielstands.
-4. **Code** von Oberfläche und Agenten auf denselben Stand bringen (Agenten zunächst unverändert `off`). Danach die Sperre
-   erneut aus dem Webkontext nachweisen und mit `serial_admin-cli.php status` die nächste Serial jeder Zone prüfen
-   (auflösbar, keine Paarsperre).
-5. **Erster Publish** im bisherigen Modus (Sperre dafür aufheben, danach wieder setzen): Ergebnis, Serials und
-   Serial-Referenzen prüfen. Läufe in `off` bleiben `legacy` (ohne Fencing-Bericht und Nachverifikation).
-6. **Fencing-Initialisierung unter der Sperre:** dieselbe Domäne auf allen Agenten, H je Agent mit einem Wert ≥ der
-   höchsten vergebenen Lauf-ID initialisieren (Abschnitt 3; ein vorhandener H wird nie gesenkt), alle Agenten `observe`.
-   `fence_admin-cli.php status` muss für jeden Agenten „ok“ und gleiche Domänen melden; eine Monitoring-Runde muss alle
-   zugewiesenen Paare als `verified` speichern.
-7. **Beobachtungsphase `observe`:** Sperre aufheben und alle genutzten Veröffentlichungspfade (Publish All,
-   Einzelzonen-Publish, DynDNS, Zonenanlage und -löschung mit Cleanup) regulär ausführen. Danach einen Betriebszeitraum
-   mit aufeinanderfolgenden erfolgreichen Monitoring-Läufen abwarten (Abnahmekriterien unten).
-8. **`enforce` auf dem ersten Agenten** (bevorzugt ein Agent ohne Oberfläche): `api_config.php` sichern, nur
-   `fencing_mode` ändern, Rechte `0640 root:www-data` und `php -l` prüfen. Die Wirkung im Web-PHP des Agenten über
-   `system/status` bzw. `fence_admin-cli.php status` nachweisen (bei OPcache den Web-PHP wie in Abschnitt 10, Schritt 3,
-   auffrischen). Danach die Veröffentlichungspfade erneut ausführen und eine weitere Beobachtungsphase abwarten.
+2. **Publish-Sperre** nach Abschnitt 10 setzen und aus dem Webkontext nachweisen (einschließlich Wartefrist für
+   laufende Veröffentlichungen).
+3. **Monitoring aussetzen** (Monitoring-Cron deaktivieren) und laufende Monitoring-Prozesse abschließen lassen
+   (`SELECT IS_USED_LOCK('dnsmanager_monitoring')` liefert NULL). Danach das **Schema** auf den Stand des Zielcodes
+   migrieren (`sql/migrations/README.md`), mit dem Skript des Zielstands.
+4. **Code** von Oberfläche und Agenten auf denselben Stand bringen (Agenten weiterhin ausdrücklich `off`). Danach Code-
+   und Schemastand prüfen, die Sperre erneut aus dem Webkontext nachweisen und mit `serial_admin-cli.php status` die
+   nächste Serial jeder Zone prüfen (auflösbar, keine Paarsperre; Exit 1 allein wegen der Sperre ist erwartet). Erst
+   dann den Monitoring-Cron wieder aktivieren.
+5. **Erster kontrollierter Publish** im bisherigen Modus: Sperre aufheben (`FENCE_DOMAIN` zurückspielen, Rechte
+   `0640 root:www-data`, Web-OPcache nach Abschnitt 10, Schritt 3, auffrischen) und vor dem Publish
+   `fence_admin-cli.php status` und `serial_admin-cli.php status` mit Exit 0 nachweisen. Danach einen Lauf ausführen und
+   Ergebnis, Serials und Serial-Referenzen prüfen; Läufe in `off` bleiben `legacy` (ohne Fencing-Bericht und
+   Nachverifikation). Anschließend die Sperre erneut setzen und aus dem Webkontext nachweisen.
+6. **Fencing-Initialisierung unter der weiterhin aktiven Sperre:**
+   - dieselbe Domäne auf allen Agenten eintragen; H je Agent mit einem Wert ≥ der höchsten vergebenen Lauf-ID
+     initialisieren (Abschnitt 3). Ein vorhandenes H wird nie gesenkt und bleibt bestehen; alle Agenten `observe`;
+   - mit `fence_admin-cli.php status` nachweisen: Domäne in Datenbank und allen Agenten einheitlich (in der
+     Web-Konfiguration fehlt sie wegen der Sperre bewusst), jeder Agent „ok“ mit gültigem H, nächste Lauf-ID größer als
+     jeder Höchststand. Der Exit-Code 1 ist hier allein wegen der
+     bewusst fehlenden `FENCE_DOMAIN` erwartet; jeder weitere Befund ist zu klären;
+   - eine vollständige, erfolgreich gespeicherte Monitoring-Runde abwarten: alle zugewiesenen Paare mit aktueller
+     Beobachtung `verified`;
+   - danach `serial_admin-cli.php status`: alle Zonen auflösbar, keine Konflikte, Verluste, Referenzlücken, offenen
+     Intents oder Paarsperren; Exit 1 allein wegen der Sperre ist erwartet.
+7. **Wiederaufnahme und Beobachtungsphase `observe`:** Erst nach erfolgreichem Abgleich aus Schritt 6 und ausdrücklicher
+   Freigabe die Sperre aufheben (`FENCE_DOMAIN` zurückspielen, Rechte prüfen, Web-OPcache auffrischen). Vor der ersten
+   regulären Veröffentlichung `fence_admin-cli.php status` und `serial_admin-cli.php status` mit Exit 0 nachweisen.
+   Danach alle genutzten Veröffentlichungspfade (Publish All, Einzelzonen-Publish, DynDNS, Zonenanlage und -löschung mit
+   Cleanup) regulär ausführen und einen Betriebszeitraum mit aufeinanderfolgenden erfolgreichen Monitoring-Läufen
+   abwarten (Abnahmekriterien unten).
+8. **`enforce` auf dem ersten Agenten** (bevorzugt ein Agent ohne Oberfläche), ohne laufende Veröffentlichung:
+   `api_config.php` sichern, nur `fencing_mode` ändern, Rechte `0640 root:www-data` und `php -l` prüfen. Die Wirkung
+   im Web-PHP des Agenten über `system/status` bzw. `fence_admin-cli.php status` nachweisen (bei OPcache den Web-PHP wie
+   in Abschnitt 10, Schritt 3, auffrischen); H und Domäne bleiben unverändert. Danach die Veröffentlichungspfade erneut
+   ausführen und eine weitere Beobachtungsphase abwarten.
 9. **`enforce` auf den übrigen Agenten** wie Schritt 8, mit abschließender Beobachtungsphase.
 
 **Abnahmekriterien je Beobachtungsphase:**
@@ -421,8 +453,14 @@ jede Installation ermittelt ihre eigenen. Jeder Schritt wird erst nach Prüfung 
 - Datei-, ausgelieferte und DB-Serial je Paar gleich;
 - `named-checkconf` auf allen Servern mit Exit 0.
 
-**Rückweg:** Herabsetzen auf `observe` oder `off` nur ausdrücklich und je Agent (`fencing_mode` setzen, nie entfernen;
-Abschnitt 3). H und Domäne bleiben unverändert; H wird nie gesenkt.
+**Abbruch und Rückfall:**
+- Bei unerwarteten sicherheitsrelevanten Befunden zuerst weitere Veröffentlichungen unterbinden, gegebenenfalls die
+  globale Publish-Sperre nach Abschnitt 10 setzen und den Zustand sichern (Datenbank, `/etc/bind`, Konfiguration,
+  Agent-Status), danach klären.
+- Keine automatische Herabsetzung des Fencing-Modus. Ein Rückfall auf `observe` oder `off` erfolgt ausschließlich nach
+  ausdrücklicher Entscheidung, je Agent und ohne laufende Veröffentlichung (`fencing_mode` setzen, nie entfernen;
+  Abschnitt 3).
+- H, Domäne und Serial-Referenzen bleiben dabei erhalten; H wird nie gesenkt.
 
 **Betriebshinweise:**
 - `would_reject` im `agent_check` ist die Entscheidung der Serial-Prüfung; in `observe` übernimmt der Agent die Zone
