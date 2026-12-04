@@ -1,6 +1,6 @@
 # DNS Manager – Änderungshistorie, Versionsstände, Discard und Restore: Architektur
 
-Stand: 20.11.2026 · Architektur AP1/H1 (Basis `6e8133c`) · umgesetzt bis Meilenstein H2d (Basis `14a4018`) · AS0 geprüft, AS1 (Agent-Fencing) umgesetzt, AS2a (Serial-Regel, Zustandsprüfung) umgesetzt, AS2b (Nachverifikation, Nachweis der Entfernung) umgesetzt, AS3 (Migration 006) umgesetzt, AS4a (Migration 007, Kompatibilitätsbrücke) umgesetzt, AS4b umgesetzt, AS5 (Serial-Strategie, Migration 008) umgesetzt
+Stand: 04.12.2026 · Architektur AP1/H1 (Basis `6e8133c`) · umgesetzt bis Meilenstein H2d (Basis `14a4018`) · AS0 geprüft, AS1 (Agent-Fencing) umgesetzt, AS2a (Serial-Regel, Zustandsprüfung) umgesetzt, AS2b (Nachverifikation, Nachweis der Entfernung) umgesetzt, AS3 (Migration 006) umgesetzt, AS4a (Migration 007, Kompatibilitätsbrücke) umgesetzt, AS4b umgesetzt, AS5 (Serial-Strategie, Migration 008) umgesetzt und in allen Stufen abgenommen, E128 und B-M1-1 umgesetzt, AS6 (gestufte Einführung bis `enforce`) abgenommen 04.12.2026, AS7 (Abschlussdokumentation) · Meilenstein AS (Agent-Sicherheit) mit der Abnahme von AS7 abgeschlossen
 
 ## 0. Status und Geltung
 
@@ -18,9 +18,10 @@ Stand: 20.11.2026 · Architektur AP1/H1 (Basis `6e8133c`) · umgesetzt bis Meile
   Zeitbudget), **AS3** (Abschnitt 5h: Migration 006), **AS4a** (Abschnitt 5i: Migration 007) und **AS4b** (Abschnitt 5j:
   Fencing-Domäne und -Token im Core, Laufprüfung vor jedem Agent-Aufruf, Restore-Abgleich, Auswertung der Agent-Antworten,
   `zone_server_verification`, `zone_verify` im Monitoring) und **AS5** (Abschnitt 5k: RFC-1982-Serial-Strategie im
-  Core, Serial-Referenzen mit Migration 008, Write-ahead, administrative Referenzen). Alle übrigen hier beschriebenen
-  Tabellen, Klassen, Agent-Erweiterungen und Abläufe existieren im Code noch nicht; insbesondere ist die Einführung von
-  `observe`/`enforce` (AS6) offen.
+  Core, Serial-Referenzen mit Migration 008, Write-ahead, administrative Referenzen), dazu E128 (Abschnitt 5l) und
+  B-M1-1. Die betriebliche Einführung bis `enforce` auf beiden Agenten der Testinstallation ist mit **AS6** abgenommen
+  und mit **AS7** dokumentiert (Abschnitt 5m); damit ist der Meilenstein AS abgeschlossen. Alle übrigen hier
+  beschriebenen Tabellen, Klassen und Abläufe (insbesondere H3–H5 und R) existieren im Code noch nicht.
 - Freigabe: AP1/H1 am 18.11.2026 durch Thomas – Variante C (Hybridmodell aus Audit-Historie, unveränderlichen
   Zonenrevisionen mit Snapshots und separatem Publish-Journal) einschließlich der im H1-Review vereinbarten Korrekturen
   (Abschnitte 8–13) und der Entscheidungen E8, E10 und E17. Zu E15/E16 ist nur die Anforderung festgelegt, 32-Bit-Serials
@@ -1321,7 +1322,8 @@ Code aktiviert nichts von selbst. Datenbankschema unverändert (keine Migration 
 - **Testlücke:** `as2b_pure_test.php` definiert `safeZoneName()` für die reinen Tests selbst, und `as4b_test.php`
   verwendet einen Ersatz-Agenten. Keine Suite rief den Endpunkt als eigenständiges Skript auf.
 - **Korrektur:** fehlende Einbindung ergänzt; Endpunkt-Test ohne Polyfill. Gegen den Fehlerstand war er rot (Z01–Z06),
-  mit der Korrektur ist er grün. Offen bleibt nur der Monitoring-Teil der E2E-Abnahme.
+  mit der Korrektur ist er grün. Offen blieb nur der Monitoring-Teil der E2E-Abnahme; er ist mit AS6 nachgeholt
+  (Abschnitt 5m).
 - Angepasst: Migrationstests 002–007 (strikte Befunde vor 007, Werkzeugsicht), `as3_test.php`, `as4a_test.php`,
   `static_rh8_test.php`.
 
@@ -1635,6 +1637,125 @@ in der Sandbox und werden an jedem Abbruchpunkt (Gruppen I, C) und bei einem Abb
 (Gruppe R) geprüft, Gruppe S prüft den Verzeichnis-fsync der zones.conf vor dem Festschreibpunkt, Wiederaufnahme mit scheiterndem Verzeichnis-fsync des Journals ⇒ keine Löschung (Gruppe R), Mutationen M30–M33;
 `tests/ui/zone_name_e158.php` (V1–V5, V1b/V1c Reverse) und Golden-Fall `zone/add_admin_trailing_dot`.
 
+## 5m. Betriebliche Einführung AS6 (abgeschlossen) und Abschluss AS7
+
+**Umfang und Geltung:** AS6 ist die gestufte betriebliche Einführung der Agent-Sicherheitsarchitektur (AS1–AS5, E128,
+B-M1-1) auf der Testinstallation ns1/ns2 (Abschnitt 19), durchgeführt vom 01.12. bis 04.12.2026 in den Stufen S0–S9
+mit gesonderter Freigabe und Abnahme jeder Stufe durch den Maintainer. AS7 dokumentiert den Abschluss ohne Code- oder
+Schemaänderung. Dieser Abschnitt ist ein **Betriebsnachweis**: Lauf-IDs, Höchststände H, Serials und Referenzzahlen sind
+Abnahmewerte dieser Installation, keine Vorgaben für andere Installationen. Die Architektur selbst steht in den
+Abschnitten 5e–5l und 11, das allgemeine Einführungsverfahren für andere Installationen in
+[`AGENT_FENCING.md`](AGENT_FENCING.md) Abschnitt 11.
+
+**Ausgangsstand (S0):** ns1 Code `156f934`, Agent `off`, H = 31 (aus der AS4b-E2E-Abnahme); ns2 Code `6bb229d`, Agent
+`off`; Schema 007 (22 Tabellen); 7 Zonen, je Paar Datei-, ausgelieferte und DB-Serial gleich.
+
+**Stufen und Abnahmeergebnisse:**
+
+| Stufe | Inhalt | Ergebnis |
+|---|---|---|
+| S0 | Sicherungen beider Server (Datenbank-Dump, `/etc/bind`, `/etc/dnsmanager`, Fencing-Belege, Prüfsummen; Verzeichnisse 0700, Dateien 0600) | abgenommen |
+| S1 | Globale Publish-Sperre nach E152 einschließlich Auffrischen des Web-OPcache; Nachweis aus der CLI und aus dem Webkontext (Publish All abgewiesen, kein Lauf, kein schreibender Agent-Aufruf), Wartefrist für laufende Veröffentlichungen | abgenommen |
+| S2 | Migration 008 mit dem Skript des Zielstands (`--check` 1 → Anwendung 0 → `--check` 0); 23 Tabellen, die 22 bestehenden laut `CHECKSUM TABLE` unverändert, `zone_serial_references` leer | abgenommen |
+| S3 | Code beider Server auf `c42b4f2` (Tree `7b56205`, detached); Sperre im Web erneut nachgewiesen; **AS5-Abnahmestufe 2**: Schattenrechnung für alle 7 Zonen gleich der Altregel, keine Referenzen, keine Epoche; Monitoring wieder aktiv | abgenommen |
+| S4 | Erster Publish mit AS5 (Lauf 32, Publish All einschließlich Cleanup, beide Agenten `off`, Protokoll `legacy`); **AS5-Abnahmestufe 3**: Epoche angelegt, Referenzen geschrieben, Kalender-Serial wie bisher; danach Sperre erneut gesetzt | abgenommen |
+| S5 | Unter der Sperre: Domäne auf ns2 eingetragen, H(ns2) mit der höchsten vergebenen Lauf-ID initialisiert (32), beide Agenten `observe` (ns1 mit vorhandenem H = 31); Monitoring: alle 14 Paare `verified` | abgenommen |
+| S6 | Sperre aufgehoben; `observe`/`observe` mit allen Veröffentlichungspfaden und **AS5-Abnahmestufe 4** (Serial-Konflikt, administrative Referenz, simulierter Restore-Abgleich); Stabilitätsphase | abgenommen |
+| S7 | `enforce` auf ns2 (ns1 `observe`); alle Veröffentlichungspfade; gezielte Ablehnungsprobe `stale_fence`; Stabilitätsphase | abgenommen |
+| S8 | `enforce` auf ns1 (`enforce`/`enforce`); alle Veröffentlichungspfade; gezielte Ablehnungsprobe `stale_fence`; Stabilitätsphase | abgenommen |
+| S9 | End-to-End-Auswertung, Cleanup-Nachweis unter `enforce`/`enforce`, fachlicher Rückbau der Testdaten, Betriebsnachweis | abgenommen (AS6 gesamt am 04.12.2026) |
+
+**AS5-Abnahme (E141):** Stufe 1 mit den Tests von AS5 (Abschnitt 5k), Stufen 2–4 in S3, S4 und S6. Die ursprünglich
+für Stufe 3 vorgesehene Restore-Simulation wurde als AS6-Fall in S6 geprüft. AS5 ist damit vollständig abgenommen.
+Ebenso abgeschlossen ist der in Abschnitt 5j offen gebliebene Monitoring-Teil der AS4b-E2E-Abnahme (`zone_verify` im
+regulären Monitoring-Cron seit S5).
+
+**Funktionale Nachweise:**
+- **Veröffentlichungspfade** in jeder Modus-Kombination (`observe`/`observe`, `observe`/`enforce`,
+  `enforce`/`enforce`): Publish All über die Weboberfläche, Einzelzonen-Publish über
+  `docs/agent-tls/s42-publish-zone.php` (`PublishService::publishZone()`) und DynDNS über den regulären API-Endpunkt.
+  Je Lauf: Fencing-Entscheidung `accept` beider Agenten, H monoton auf den Lauf fortgeschrieben, Serial nach E130
+  (Kalenderkandidat bei neuem Tag, sonst RFC-Nachfolger), vollständige Agent-Berichte, `intent` und `agent_check` je Ziel,
+  Nachverifikation `conf_sync` `verified`, History- und Journalzuordnung über den Wasserstand, autoritative Auslieferung
+  auf beiden Servern (`dig +norec`, `aa`).
+- **Zonenanlage, -löschung und Orphan-Cleanup** in `observe` (S6) und in `enforce`/`enforce` (S9): Cleanup `applied`
+  auf beiden Servern, je eine `.conf` und eine Zonendatei entfernt, `served_absent` 1, Referenzen `cleanup`
+  `absent`/`parent_negative`, NXDOMAIN mit `aa` auf beiden Servern, keine Datei oder Konfigurationszeile unter
+  `/etc/bind` verweist mehr auf die Zone; übrige Zonen inhaltlich unverändert (gleiche Revision und gleicher
+  `content_hash` wie bei ihrer letzten Veröffentlichung).
+- **Serial-Konflikt (S6):** Auf ns2 wurde unter der Agent-Sperre eine höhere Datei-Serial gesetzt und geladen. Der
+  nächste Lauf meldet im `agent_check` von ns2 `would_reject`/`stale_serial`. Das ist die Entscheidung der
+  Serial-Prüfung; der Agent in `observe` hat die Zone **dennoch übernommen** (`zone_effect = applied`, Fencing `accept`).
+  Die Strategie hat den gemeldeten Stand als Referenz aufgenommen; der Folgelauf wählte den RFC-Nachfolger und verteilte
+  konfliktfrei.
+- **Administrative Referenz (S6):** `serial_admin-cli.php record` mit Nachweistext erzeugt eine Referenz `admin`, eine
+  eigene Änderungsmenge (`serial.reference_record`, Kanal `cli`) und ein Audit-Ereignis, ohne Lauf und ohne Änderung der
+  DB-Serial (E145).
+- **Restore-Abgleich (S6, simuliert):** H eines Agenten wurde mit `raise` über die nächste Lauf-ID angehoben;
+  `fence_admin-cli.php` meldet den Restore-Befund, der Core startet keinen Lauf (E81), es gibt keinen schreibenden
+  Agent-Aufruf; nach `raise-runs` folgt ein regulärer Lauf. Es wurde **kein** tatsächlicher Datenbank-Restore und keine
+  Probe-Wiederherstellung des S0-Dumps durchgeführt; das Verfahren in `AGENT_FENCING.md` Abschnitt 10 ist damit nur in
+  seinem Fencing-Teil praktisch belegt.
+- **`enforce`-Negativnachweis (S7 ns2, S8 ns1):** direkte `zone_sync`-Anfrage mit eindeutig veraltetem Token und
+  byte-gleichem Inhalt: HTTP 409 `stale_fence`, `decision = reject`, `effect = none`; alle Dateien unter `/etc/bind`
+  unverändert (Hash, Größe, mtime), kein Reload, H und ausgelieferte Serial unverändert, im Core weder Lauf noch Journal-
+  oder Referenzeintrag (Probe am Core vorbei).
+
+**Stabilitätsnachweise:** 738 erfolgreiche Monitoring-Läufe ohne Fehlschlag in den dokumentierten Fenstern –
+`observe`/`observe` 13 (Abnahmefenster S6) und 538 (Zwischenbetrieb), `observe`/`enforce` 13 (Abnahmefenster S7) und 7,
+`enforce`/`enforce` 13 (Abnahmefenster S8), 153 (Zwischenbetrieb) und 1 (nach dem Rückbau). In allen Fenstern: alle
+zugewiesenen Paare `verified`, keine unerwarteten Ablehnungen, keine Verluste, Lücken, offenen Intents, Fehlermarken oder
+Recovery-Bereiche, `serial_admin-cli.php status` und `fence_admin-cli.php status` Exit 0, `named-checkconf` Exit 0.
+
+**End-to-End-Konsistenz (S9):** Lesende Auswertung über `history_change_sets`, `zone_revisions`, `zone_history_state`,
+`audit_events`, `publish_runs`, `zone_publish_attempts`, `zone_publish_targets`, `publish_cleanup_results`,
+`zone_serial_references` und `zone_server_verification`:
+- Wasserstand monoton und nie über der höchsten Änderungsmenge.
+- Jeder Versuch verweist auf die Revision mit gleichem `content_hash`; keine Revision liegt über dem Wasserstand ihres
+  Laufs.
+- Zielzahl = `target_count`; je Ziel genau ein `intent` und ein Abschluss; `conf_sync`-Referenz = Ziel-Serial.
+- Je Lauf genau eine Laufreferenz; Referenz-IDs lückenlos.
+- Head = höchste Revision mit gleichem Hash; jede Revision und jedes Audit-Ereignis gehört zu einer Änderungsmenge.
+- Zuletzt veröffentlichte Revision = Head je Zone.
+
+Vertragsgemäße Besonderheiten: Lauf 32 (S4) lief vor der Fencing-Initialisierung mit Protokoll `legacy` (Referenzen
+`no_report`, keine Nachverifikation, Cleanup `legacy`); Verifikationszeilen aus dem Monitoring tragen
+`verified_run_id = NULL` (Abschnitt 5j); gelöschte Zonen behalten ihren letzten positiven Nachweis und stehen auf
+`absent`.
+
+**Rückbau (S9):** Die für AS6 angelegten Records, das DynDNS-Testkonto (mit seinem Record) und die beiden Testzonen
+wurden über die regulären Anwendungspfade gelöscht und regulär veröffentlicht. Danach sind die ID-Mengen von
+`records`, `dyndns_accounts`, `users`, `zones`, `zone_servers` und `servers` identisch mit dem S0-Dump, und der Inhalt
+(`head_hash`) aller 7 Zonen ist identisch mit dem Stand zu S0; nur die Serials liegen regulär höher. Es gab keine
+Wiederherstellung von Zonendateien, keine Rücksetzung von Serials oder H und keine direkte SQL-Bereinigung. History-,
+Audit-, Journal- und Serial-Referenzdaten der Testobjekte und ihrer Löschung bleiben als Abnahmenachweis vollständig
+erhalten.
+
+**Endzustand der Testinstallation (04.12.2026):** beide Server Code `c42b4f2` (Tree `7b56205`), Schema 008 (23
+Tabellen), beide Agenten `enforce` mit derselben Domäne, H = 55 auf beiden, nächste Lauf-ID 56; alle 14 Paare `verified`;
+Datei-, ausgelieferte und DB-Serial je Zone gleich; keine ausstehenden Änderungen; Monitoring-Cron und Publish-Betrieb
+regulär verfügbar (Publish-Sperre nicht gesetzt). Die Lauf-IDs 40–45 sind durch die Restore-Simulation bewusst
+übersprungen.
+
+**Betriebshinweise und akzeptierte Grenzen** (keine neuen Entscheidungen):
+- `would_reject` in einem `agent_check` ist die Entscheidung der Serial-Prüfung des Agenten; in `observe` wird die Zone
+  trotzdem übernommen, maßgeblich für die Wirkung sind `zone_effect` und die Fencing-Entscheidung. Erst `enforce` lehnt
+  ab (`stale_serial`, `serial_conflict`, `serial_undefined`; `AGENT_FENCING.md` Abschnitt 8).
+- Läufe vor der Aktivierung von `observe`/`enforce` (hier Lauf 32) sind `legacy`: kein Fencing-Bericht, keine
+  Nachverifikation, Referenz `no_report` (E146/D18).
+- Jede Zonenlöschung setzt `bind_dirty`; der nächste Publish All baut alle Zonen neu auf und erhöht dabei regulär alle
+  Serials ohne inhaltliche Änderung.
+- Die Publish-Sperre nach E152 wirkt nur im tatsächlich genutzten Web-PHP (OPcache) und erst nach Ende laufender
+  Veröffentlichungen; sie ist aus dem Webkontext nachzuweisen (`AGENT_FENCING.md` Abschnitt 10).
+- H wird nur monoton fortgeschrieben; ein Restore-Abgleich erfolgt ausschließlich über
+  `fence_admin-cli.php raise-runs`.
+- Weiterhin gilt die Betriebsgrenze externer BIND-Reloads außerhalb der Agent-Sperre während gesetzter Sentinels
+  (E160, `AGENT_FENCING.md` Abschnitt 8a).
+- Die Weboberfläche bietet keinen Einzelzonen-Publish; der Einzelzonenpfad steht nur über das Administratorskript
+  `docs/agent-tls/s42-publish-zone.php` zur Verfügung (Hinweis, keine Roadmap-Erweiterung).
+- Der zusätzliche Dateivergleich ohne SOA-Zeile im Cleanup-Nachweis von S9 war wegen eines fehlerhaften Filters nicht
+  verwertbar (dokumentierte Einschränkung); maßgeblich ist der `content_hash`-Vergleich.
+
 ## 6. Atomare History-Erfassung
 
 | ID | Regel |
@@ -1778,7 +1899,9 @@ erkennbar); Abhilfe durch Anheben des `AUTO_INCREMENT`.
 127.0.0.1); keine Erweiterung der sudoers-Rechte (heute nur `rndc reload` und `rndc status`).
 **[offen]**: ob die Abfrage im Agenten oder im Monitoring erfolgt.
 
-**Einführung:** (1) Agent zeichnet nur auf, (2) Web sendet Token und Hashes, (3) Erzwingen, zuerst ns2.
+**Einführung:** (1) Agent zeichnet nur auf, (2) Web sendet Token und Hashes, (3) Erzwingen, zuerst ns2. Auf der
+Testinstallation in AS6 (S0–S9) so durchgeführt und abgenommen (Abschnitt 5m); allgemeines Verfahren für weitere
+Installationen in [`AGENT_FENCING.md`](AGENT_FENCING.md) Abschnitt 11.
 
 **Umsetzung:** AS2a (Serial-Regel I-A1, Zustandsprüfung, Fristen, `effect`) siehe Abschnitt 5f; AS2b (L3 nach dem Reload: Nachverifikation und Nachweis der Entfernung im Agenten, E17/E76) siehe Abschnitt 5g. AS1 (Agent) siehe Abschnitt 5e und [`AGENT_FENCING.md`](AGENT_FENCING.md); Präzisierungen der Freigabe:
 Write-ahead-Fehlermarke (E90), Timeout ⇒ `unknown` (E77), Domänenprüfung im Agenten mit dokumentierter Schutzgrenze
@@ -1909,7 +2032,7 @@ Schnittstellenerweiterungen (additiv, bestehende Ergebnisfelder unverändert):
 | **H2b** | `ZoneHistoryRecorder` in allen Schreibpfaden, Drift, Zonenlöschung, `history_dependencies` – **umgesetzt** (Abschnitt 5b, Migration 003, Tests `tests/history`) | R-H1–R-H9 nachgewiesen; Rollback ohne Rückstände; REPEATABLE READ (mit Snapshot-Isolation) und READ COMMITTED; Web-Golden identisch |
 | **H2c** | `audit_events` für Operationen ohne DNS-Wirkung – **umgesetzt** (Abschnitt 5c, Migration 004, Tests `tests/history`) | keine Geheimnisse (Suchtest); atomar mit Fachänderung; RR und RC; Web-Golden identisch |
 | **H2d** | Publish-Journal J1–J8, Hashes, strukturierte Zielergebnisse, `unknown` bei Reaktivierung – **umgesetzt** (Abschnitt 5d, Migration 005, Tests `tests/history`) | Fehlerinjektion (Registrierung, Ergebniseintrag, Prozessende); vollständige Publish-Regression auf ns1/ns2 (ok, partial, Abbruch, Cleanup-Fehler, Full Rebuild); `changed`/`bind_dirty` unverändert |
-| **AS** | Fencing F1–F5, I-A1–I-A5, L3 nach E17, Serial-Wahl (E15/E16); Arbeitspakete AS0 (Vorprüfung, geprüft), AS1 (Agent-Fencing, umgesetzt, Abschnitt 5e), AS2 (Serial-Regel, L3), AS3 (Migration 006, umgesetzt, Abschnitt 5h), AS4 (AS4a Migration 007, umgesetzt, Abschnitt 5i; AS4b Core-Integration, umgesetzt, Abschnitt 5j), AS5 (Serial-Strategie, umgesetzt, Abschnitt 5k), AS6 (Einführung), AS7 (Doku) | Lock-Verlust mit zwei Verbindungen; veraltete Konfiguration/Cleanup; Neuanlage gleichen Namens; Agent-Neustart; Absturzsicherheit von H (F4) und fail-closed bei Persistenzfehlern (Fehlerinjektion je Datei- und Verzeichnisoperation); gestufte Einführung |
+| **AS** | Fencing F1–F5, I-A1–I-A5, L3 nach E17, Serial-Wahl (E15/E16); Arbeitspakete AS0 (Vorprüfung, geprüft), AS1 (Agent-Fencing, umgesetzt, Abschnitt 5e), AS2 (Serial-Regel, L3), AS3 (Migration 006, umgesetzt, Abschnitt 5h), AS4 (AS4a Migration 007, umgesetzt, Abschnitt 5i; AS4b Core-Integration, umgesetzt, Abschnitt 5j), AS5 (Serial-Strategie, umgesetzt, Abschnitt 5k), AS6 (Einführung, abgenommen 04.12.2026, Abschnitt 5m), AS7 (Doku, Abschnitt 5m) – **abgeschlossen** mit der Abnahme von AS7 | Lock-Verlust mit zwei Verbindungen; veraltete Konfiguration/Cleanup; Neuanlage gleichen Namens; Agent-Neustart; Absturzsicherheit von H (F4) und fail-closed bei Persistenzfehlern (Fehlerinjektion je Datei- und Verzeichnisoperation); gestufte Einführung |
 | **H3** | Historienoberfläche: Core-Read-Services (`ZoneHistoryReadService`, `ZoneSyncReadService`) **und** Weboberfläche mit Historienliste, Filtern, Detailansichten, Vorher-/Nachher-Vergleich, Berechtigungen und Paginierung | Berechtigung in derselben Anweisung, E10, Pagination, keine Geheimnisse; Oberfläche nach `docs/UI_GUIDELINES.md` und `docs/UI_ROLE_MATRIX.md`, Web-Golden für bestehende Seiten unverändert |
 | **H4** | abgeleitete Zustände, `ZoneDiscardService` | alle Sperrgründe; Race-Tests (Lock-Wait, Gegenprobe, Mutationsprobe); Discard nur aus `pending_clean` |
 | **H4b** | Gruppen-Discard | Abhängigkeitshülle, Vorschau, Berechtigung für alle Zonen |
@@ -1918,6 +2041,10 @@ Schnittstellenerweiterungen (additiv, bestehende Ergebnisfelder unverändert):
 | **R** | Retention (eigener Meilenstein nach H5, nicht Teil von AS): drei unabhängig konfigurierbare Fristen für DNS-Revisionen mit Snapshots, Audit-Historie und Publish-Journal; Konfiguration und administrative Bereinigung ausschließlich für Admins über einen Core-Service | erhalten bleiben aktuelle Heads und nötige Snapshots, die letzten verifizierten Agent-Zustände, alle für die Serial-Strategie (E78) nötigen Referenzen (AS5, E143: Ermittlung über `SerialReferenceReader`, RET-S1; `zone_serial_references` vollständig) und die monotone Fencing-Token-Folge (`publish_runs` nie per `TRUNCATE`); Web, MCP und CLI nur als Adapter |
 
 Reihenfolge: H2a → H2b → H2c (parallel zu H2b möglich) → H2d → AS → H3 → H4 → H4b → H5 → R.
+
+Stand 04.12.2026: H2a–H2d und AS sind abgeschlossen. Verbleibende Roadmap unverändert: H3 (History-UI, nicht begonnen),
+H4 (Discard), H4b (Gruppen-Discard), H5 (Restore), R (Retention). Hinweis ohne Roadmap-Erweiterung: Die Weboberfläche
+bietet keinen Einzelzonen-Publish (Abschnitt 5m).
 
 ## 19. Testumgebung und Teststrategie
 
@@ -2076,7 +2203,7 @@ Reihenfolge: H2a → H2b → H2c (parallel zu H2b möglich) → H2d → AS → H
 | E138 | (D10) Vektordatei `serial-policy-v1`, `rfc1982-v1` unverändert | umgesetzt (AS5) |
 | E139 | (D11) Kalenderdatum aus der Uhr des Webservers | umgesetzt (AS5) |
 | E140 | (D12, revidiert) Migration 008 mit genau einer neuen Tabelle; bestehende Tabellen unverändert | umgesetzt (AS5) |
-| E141 | (D13) Abnahmestufen 1–4; Stufen 2–4 gesondert freizugeben | Stufe 1 umgesetzt (AS5) |
+| E141 | (D13) Abnahmestufen 1–4; Stufen 2–4 gesondert freizugeben | Stufe 1 umgesetzt (AS5); Stufen 2–4 in AS6 abgenommen (S3, S4, S6; Abschnitt 5m) |
 | E142 | (D14) E128 und B-M1-1 außerhalb von AS5 | entschieden |
 | E143 | (D15) Retentionsschutz über `SerialReferenceReader` (RET-S1) | entschieden, Umsetzung Meilenstein R |
 | E144 | (D16) nicht sicher geordnete Ereignisse lösen nie ab, auch bei unbestimmbarem Messzeitpunkt | umgesetzt (AS5) |
@@ -2114,6 +2241,7 @@ Generators für `render_hash`; Entfernung der ungenutzten Tabelle `deployments` 
 
 | Datum | Änderung |
 |---|---|
+| 04.12.2026 | AS7: Abschnitt 5m (betriebliche Einführung AS6 mit den Stufen S0–S9, AS5-Abnahmestufen 2–4 nach E141, funktionale Nachweise, Stabilitätsphasen, End-to-End-Konsistenz, Rückbau, Endzustand der Testinstallation, Betriebshinweise); Abschnitte 0, 5j, 11, 18 und Register E141 nachgeführt; Meilenstein AS abgeschlossen; keine neuen Entscheidungen |
 | 01.12.2026 | B-M1-1 behoben: begrenzte erneute Beobachtung der Vorher-Prüfung von `zone_sync` bei vorübergehenden Ladezuständen (E165–E168), Matrix E103, Serial-Prüfung und Fristen unverändert |
 | 02.12.2026 | Nachreview E160/E162: Festschreibpunkt vor jeder Löschung auch in der Wiederherstellung dauerhaft bestätigt (sonst keine Löschung); nicht auflösbare journal-Pfade ⇒ Referenzlage unbestimmt |
 | 01.12.2026 | Review E160–E164: Verzeichnis-fsync der endgültigen zones.conf vor dem Festschreibpunkt, Prüfsumme der endgültigen zones.conf im Journal und Prüfung vor jeder Löschung; Symlink-Prüfung am ursprünglichen Kandidatenpfad, relative file-Pfade in der Identitätsprüfung; getrennte Namensräume der Sicherungen |

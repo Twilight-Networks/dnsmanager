@@ -1,8 +1,10 @@
 # Agent-Fencing: Betrieb (Meilenstein AS)
 
-Stand: 20.11.2026 · AS1 (Agent), AS2a (Zustandsprüfung, Abschnitt 8), AS2b (Nachverifikation, Abschnitt 8a). Architektur und
-Entscheidungen: [`ARCHITECTURE_HISTORY.md`](ARCHITECTURE_HISTORY.md), Abschnitte 11, 5e, 5f und 5g. Der Core sendet das Fencing-Token erst ab AS4; bis dahin sind auf installierten Agenten nur die
-Modi `off` und `observe` zulässig.
+Stand: 04.12.2026 · AS1 (Agent), AS2a (Zustandsprüfung, Abschnitt 8), AS2b (Nachverifikation, Abschnitt 8a), AS4b
+(Core-Integration, Abschnitte 7 und 8b), AS5 (Publish-Sperre und Restore, Abschnitt 10), AS6/AS7 (gestufte Einführung,
+Abschnitt 11). Architektur und Entscheidungen: [`ARCHITECTURE_HISTORY.md`](ARCHITECTURE_HISTORY.md), Abschnitte 11 und
+5e–5m. Seit AS4b sendet der Core Fencing-Token und Domäne; `enforce` ist damit einsetzbar und auf der Testinstallation
+ns1/ns2 mit AS6 auf beiden Agenten eingeführt und abgenommen (Betriebsnachweis `ARCHITECTURE_HISTORY.md` Abschnitt 5m).
 
 ## 1. Dateien und Konfiguration
 
@@ -45,7 +47,8 @@ gesenkt; `init` nur ohne vorhandenen H und ohne Marke.
 3. H initialisieren mit einem Wert ≥ der höchsten vergebenen Lauf-ID der Installation
    (`SELECT AUTO_INCREMENT - 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA = 'dnsmanager' AND TABLE_NAME = 'publish_runs'`).
 4. `system/status` bzw. `status` der CLI prüfen (`state = ok`).
-5. `enforce` erst nach AS4 und nur stufenweise (zuerst ns2).
+5. `enforce` nur stufenweise nach einer Beobachtungsphase in `observe` (zuerst ein Agent ohne Oberfläche, z. B. ns2);
+   vollständige Reihenfolge für eine Installation in Abschnitt 11.
 
 Rückweg: `fencing_mode` ausdrücklich auf `'off'` setzen (nicht entfernen – ein fehlender Schlüssel sperrt den Agenten,
 E118). Die H-Datei bleibt liegen. In `off` lesen und schreiben die drei
@@ -169,6 +172,10 @@ Anwendungsbenutzer das Recht `ALTER`, endet der Befehl mit Exit 3 ohne Änderung
 `ALTER TABLE publish_runs AUTO_INCREMENT = <max(H) + 1>` unter dem Publish-Lock ausführen und mit `status` prüfen. Agenten in `off`, ältere
 Agenten und nicht erreichbare Agenten melden keinen Höchststand und blockieren nicht; `status` listet sie. Agenten senken
 H nie. Seit AS5 gehört zum Restore zusätzlich der Serial-Abgleich und die Publish-Sperre (Abschnitt 10).
+
+In AS6 wurde der Abgleich **simuliert** nachgewiesen (H eines Agenten mit `raise` über die nächste Lauf-ID angehoben:
+Lauf abgewiesen, kein schreibender Agent-Aufruf; nach `raise-runs` regulärer Lauf). Ein tatsächlicher Datenbank-Restore
+und eine Probe-Wiederherstellung eines Dumps wurden nicht durchgeführt.
 
 ## 8. Zustandsprüfung vor der Übernahme (AS2a)
 
@@ -375,3 +382,56 @@ werden weiter festgeschrieben und bleiben ausstehend (`publish_pending`). Die Ad
   global gesperrt.
 - Nach der Rückkehr zu AS5 erkennt der Core Läufe ohne Laufmarke mit `as2`-zone_sync und nicht gespiegelte Beobachtungen
   als Lücke (Sperre bis zur Erfassung beider Bestandteile).
+
+## 11. Gestufte Einführung bis `enforce` (Verfahren, AS6)
+
+Allgemeines Verfahren für eine Installation, abgeleitet aus der abgenommenen Einführung auf ns1/ns2 (AS6). Der
+**Betriebsnachweis** dieser Testinstallation mit ihren konkreten Lauf-IDs, Höchstständen und Referenzzahlen steht in
+[`ARCHITECTURE_HISTORY.md`](ARCHITECTURE_HISTORY.md) Abschnitt 5m. Diese Werte sind Abnahmewerte und keine Vorgaben;
+jede Installation ermittelt ihre eigenen. Jeder Schritt wird erst nach Prüfung des vorherigen begonnen.
+
+1. **Sicherung:** Datenbank-Dump, `/etc/bind`, `/etc/dnsmanager` (Rechte notieren), vorhandene H-Dateien nur als Beleg
+   (nie zum späteren Zurückspielen), Prüfsummen.
+2. **Publish-Sperre** nach Abschnitt 10 setzen und aus dem Webkontext nachweisen.
+3. **Schema** auf den Stand des Zielcodes migrieren (`sql/migrations/README.md`), mit dem Skript des Zielstands.
+4. **Code** von Oberfläche und Agenten auf denselben Stand bringen (Agenten zunächst unverändert `off`). Danach die Sperre
+   erneut aus dem Webkontext nachweisen und mit `serial_admin-cli.php status` die nächste Serial jeder Zone prüfen
+   (auflösbar, keine Paarsperre).
+5. **Erster Publish** im bisherigen Modus (Sperre dafür aufheben, danach wieder setzen): Ergebnis, Serials und
+   Serial-Referenzen prüfen. Läufe in `off` bleiben `legacy` (ohne Fencing-Bericht und Nachverifikation).
+6. **Fencing-Initialisierung unter der Sperre:** dieselbe Domäne auf allen Agenten, H je Agent mit einem Wert ≥ der
+   höchsten vergebenen Lauf-ID initialisieren (Abschnitt 3; ein vorhandener H wird nie gesenkt), alle Agenten `observe`.
+   `fence_admin-cli.php status` muss für jeden Agenten „ok“ und gleiche Domänen melden; eine Monitoring-Runde muss alle
+   zugewiesenen Paare als `verified` speichern.
+7. **Beobachtungsphase `observe`:** Sperre aufheben und alle genutzten Veröffentlichungspfade (Publish All,
+   Einzelzonen-Publish, DynDNS, Zonenanlage und -löschung mit Cleanup) regulär ausführen. Danach einen Betriebszeitraum
+   mit aufeinanderfolgenden erfolgreichen Monitoring-Läufen abwarten (Abnahmekriterien unten).
+8. **`enforce` auf dem ersten Agenten** (bevorzugt ein Agent ohne Oberfläche): `api_config.php` sichern, nur
+   `fencing_mode` ändern, Rechte `0640 root:www-data` und `php -l` prüfen. Die Wirkung im Web-PHP des Agenten über
+   `system/status` bzw. `fence_admin-cli.php status` nachweisen (bei OPcache den Web-PHP wie in Abschnitt 10, Schritt 3,
+   auffrischen). Danach die Veröffentlichungspfade erneut ausführen und eine weitere Beobachtungsphase abwarten.
+9. **`enforce` auf den übrigen Agenten** wie Schritt 8, mit abschließender Beobachtungsphase.
+
+**Abnahmekriterien je Beobachtungsphase:**
+- alle zugewiesenen Paare `verified`;
+- keine unerwarteten Ablehnungen und kein unerwartetes `would_reject`;
+- keine offenen Intents, Verluste oder Referenzlücken;
+- keine Fehlermarke und kein Recovery-Bereich;
+- `serial_admin-cli.php status` und `fence_admin-cli.php status` mit Exit 0;
+- Datei-, ausgelieferte und DB-Serial je Paar gleich;
+- `named-checkconf` auf allen Servern mit Exit 0.
+
+**Rückweg:** Herabsetzen auf `observe` oder `off` nur ausdrücklich und je Agent (`fencing_mode` setzen, nie entfernen;
+Abschnitt 3). H und Domäne bleiben unverändert; H wird nie gesenkt.
+
+**Betriebshinweise:**
+- `would_reject` im `agent_check` ist die Entscheidung der Serial-Prüfung; in `observe` übernimmt der Agent die Zone
+  trotzdem. Maßgeblich für die Wirkung sind `zone_effect` und die Fencing-Entscheidung.
+- Nach jeder Zonenlöschung baut der nächste Publish All alle Zonen neu auf und erhöht regulär alle Serials, ohne die
+  Inhalte zu ändern.
+- Die Weboberfläche bietet keinen Einzelzonen-Publish; dafür gibt es das Administratorskript
+  `docs/agent-tls/s42-publish-zone.php` (`AGENT_TLS.md`).
+- Gezielte Ablehnungsproben gegen einen Agenten in `enforce` (veraltetes Token, byte-gleicher Inhalt) gehen am Core
+  vorbei und dürfen keinen Lauf erzeugen. Erwartet werden 409 `stale_fence` mit `effect = none`, unveränderte Dateien und
+  H sowie kein Reload.
+- Die Betriebsgrenze externer BIND-Reloads während gesetzter Sentinels (Abschnitt 8a) gilt unverändert.
