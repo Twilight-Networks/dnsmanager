@@ -106,6 +106,7 @@ connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; fram
 
 - Suche, Filter und Sortierung **clientseitig** über die bereits vollständig gelieferten Daten. Ohne JS bleibt die vollständige Liste sichtbar.
 - Keine Pagination-Infrastruktur ohne nachgewiesenen Bedarf (Messung der Datenmengen). Serverseitige Paginierung erst nach gesonderter Freigabe und als Core-PR.
+- **Ausnahme History (H3, freigegeben 06.12.2026):** Die Änderungshistorie wächst ohne automatische Löschung (E8). Für sie gelten serverseitige Filter und Keyset-Paginierung nach `docs/ARCHITECTURE_HISTORY.md` Abschnitt 5n (Core-PR H3b). Alle übrigen Listen bleiben bei den Regeln oben.
 
 ## 9. Barrierefreiheit
 

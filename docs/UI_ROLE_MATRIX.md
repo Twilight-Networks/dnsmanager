@@ -15,6 +15,10 @@ UI-Modernisierung ändert keine Zeile dieser Matrix ohne freigegebene, mit Fall-
 - `403`: Zugriff verweigert. Bei Seiten und Actions mit `requireRole()` ist das eine **reine Textantwort** ohne Layout
   („Zugriff verweigert: Unzureichende Berechtigungen.“) mit `access_denied`-Log. Bei zonenbezogenen Actions lautet
   der Text „Zugriff verweigert.“; ohne gültiges CSRF-Token „Ungültiger CSRF-Token.“.
+  **Seit U3 (U0-B6, Nachtrag H3b):** GET-Aufrufe von Seiten unter `/pages/` mit unzureichender Rolle erhalten bei
+  unverändertem Status 403, Log und Zugriffsschutz die Fehlerseite im Layout (`templates/access_denied.php`,
+  `requireRole()` in `web/inc/helpers.php`); Actions und andere Anfragen behalten die Textantwort. Die Tabelle unten
+  beschreibt den Stand U0.
 - `405`: `logout.php` per GET (nur POST erlaubt).
 - ⚠: PHP-Meldung (siehe Befunde U0-B2, U0-B3).
 

@@ -172,6 +172,7 @@ Keine neuen Core-Baustellen; als Nächstes folgt die UI-Modernisierung.
 | Monitoring/Diagnose | ✅ **mit 5b** | `MonitoringService` (Lauf mit Laufsperre, Speichern, Orphan-Bereinigung, Benachrichtigung, Log-Retention), `MonitoringBackend` + `AgentMonitoringBackend`, `MonitoringNotifier` + `PhpMailerNotifier` | CLI-Skripte und Systemstatus-Seite als Adapter (`inc/monitoring_runner.php`) |
 | Dashboard/Layout/System-Health/Update-Prüfung | ✅ **mit 5a/5b/5d** | `SystemStatusReadService`, `DiagnosticReadService`, `SystemCheckService` (Systemprüfungen ohne Sprachtexte), `UpdateCheckService` + `CurlUpdateFeed` | – (Problemeinträge der Systemstatus-Seite seit Paket 6 im Core, K2) |
 | Authentifizierung | ✅ **mit 5c** | `AuthService` (`authenticate`: Zugangsdaten und Kontostatus; `validateSession`: Revalidierung inkl. `session_epoch` und Schema) | `inc/auth.php` und `inc/web/session_guard.php` als Web-Adapter (Session, Revoke, Redirect, 503, Logs) |
+| Änderungshistorie (lesend) | ✅ **mit H3b** | `ZoneHistoryReadService` (Änderungsmengen, Revisionen, Snapshots, Diffs, Vergleich, Abhängigkeiten, Audit-Lesepfad, Filteroptionen), `HistoryEventReadService` (Ereignisliste mit Keyset-Paginierung), `ReadSnapshot` (explizite Lesesicht), `HistoryRefSealer` (versiegelte Verweise); Einzelheiten `ARCHITECTURE_HISTORY.md` Abschnitt 5n | noch ohne Web-Adapter (H3d) |
 
 ## 3. Verbleibende Kopplungen (Inventar)
 

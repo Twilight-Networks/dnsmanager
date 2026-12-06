@@ -1,6 +1,6 @@
 # DNS Manager – Änderungshistorie, Versionsstände, Discard und Restore: Architektur
 
-Stand: 04.12.2026 · Architektur AP1/H1 (Basis `6e8133c`) · umgesetzt bis Meilenstein H2d (Basis `14a4018`) · AS0 geprüft, AS1 (Agent-Fencing) umgesetzt, AS2a (Serial-Regel, Zustandsprüfung) umgesetzt, AS2b (Nachverifikation, Nachweis der Entfernung) umgesetzt, AS3 (Migration 006) umgesetzt, AS4a (Migration 007, Kompatibilitätsbrücke) umgesetzt, AS4b umgesetzt, AS5 (Serial-Strategie, Migration 008) umgesetzt und in allen Stufen abgenommen, E128 und B-M1-1 umgesetzt, AS6 (gestufte Einführung bis `enforce`) abgenommen 04.12.2026, AS7 (Abschlussdokumentation) · Meilenstein AS (Agent-Sicherheit) mit der Abnahme von AS7 abgeschlossen
+Stand: 06.12.2026 · Architektur AP1/H1 (Basis `6e8133c`) · umgesetzt bis Meilenstein H2d (Basis `14a4018`) · AS0 geprüft, AS1 (Agent-Fencing) umgesetzt, AS2a (Serial-Regel, Zustandsprüfung) umgesetzt, AS2b (Nachverifikation, Nachweis der Entfernung) umgesetzt, AS3 (Migration 006) umgesetzt, AS4a (Migration 007, Kompatibilitätsbrücke) umgesetzt, AS4b umgesetzt, AS5 (Serial-Strategie, Migration 008) umgesetzt und in allen Stufen abgenommen, E128 und B-M1-1 umgesetzt, AS6 (gestufte Einführung bis `enforce`) abgenommen 04.12.2026, AS7 (Abschlussdokumentation) · Meilenstein AS (Agent-Sicherheit) mit der Abnahme von AS7 abgeschlossen · H3a (Konzeption) abgeschlossen, H3b (History Read Services) umgesetzt
 
 ## 0. Status und Geltung
 
@@ -20,8 +20,9 @@ Stand: 04.12.2026 · Architektur AP1/H1 (Basis `6e8133c`) · umgesetzt bis Meile
   `zone_server_verification`, `zone_verify` im Monitoring) und **AS5** (Abschnitt 5k: RFC-1982-Serial-Strategie im
   Core, Serial-Referenzen mit Migration 008, Write-ahead, administrative Referenzen), dazu E128 (Abschnitt 5l) und
   B-M1-1. Die betriebliche Einführung bis `enforce` auf beiden Agenten der Testinstallation ist mit **AS6** abgenommen
-  und mit **AS7** dokumentiert (Abschnitt 5m); damit ist der Meilenstein AS abgeschlossen. Alle übrigen hier
-  beschriebenen Tabellen, Klassen und Abläufe (insbesondere H3–H5 und R) existieren im Code noch nicht.
+  und mit **AS7** dokumentiert (Abschnitt 5m); damit ist der Meilenstein AS abgeschlossen. Aus H3 ist **H3b**
+  umgesetzt (Abschnitt 5n: History Read Services ohne Oberfläche). Alle übrigen hier beschriebenen Klassen und Abläufe
+  (H3c–H3f, H4, H4b, H5 und R) existieren im Code noch nicht.
 - Freigabe: AP1/H1 am 18.11.2026 durch Thomas – Variante C (Hybridmodell aus Audit-Historie, unveränderlichen
   Zonenrevisionen mit Snapshots und separatem Publish-Journal) einschließlich der im H1-Review vereinbarten Korrekturen
   (Abschnitte 8–13) und der Entscheidungen E8, E10 und E17. Zu E15/E16 ist nur die Anforderung festgelegt, 32-Bit-Serials
@@ -1761,6 +1762,115 @@ regulär verfügbar (Publish-Sperre nicht gesetzt). Die Lauf-IDs 40–45 sind du
 - Der zusätzliche Dateivergleich ohne SOA-Zeile im Cleanup-Nachweis von S9 war wegen eines fehlerhaften Filters nicht
   verwertbar (dokumentierte Einschränkung); maßgeblich ist der `content_hash`-Vergleich.
 
+## 5n. H3 – History UI: Festlegungen H3b (umgesetzt) und vorgesehene Festlegungen H3c
+
+**Grundlage:** H3a-Konzept, Nachreview zu B1–B6 und Freigabe H3b mit den Entscheidungen R1–R4 (06.12.2026). Freigegebene
+UI-Entscheidungen (zentrale History-Seite, Menüpunkt „History“, aufklappbare Zeilen, Diff mit `ui_diff`, Filter,
+Seitengröße 50, keine automatische Aktualisierung) sind verbindlich, werden aber erst mit H3d/H3e umgesetzt. H3b enthält
+keine Oberfläche, keine Änderung an Navigation, Templates, Diff-Komponenten, bestehenden Seiten, Schreibpfaden, Schema,
+Agent oder der installierten Anwendung.
+
+**Bausteine (H3b, `web/inc/app/history/`):**
+
+| Baustein | Aufgabe |
+|---|---|
+| `ZoneHistoryReadService` | Quelle „Änderungsmengen“ der Ereignisliste; `getChangeSet`, `getRevision`, `compareRevisions`, `listZoneRevisions`, `listFilterOptions`, `openActorRef` |
+| `HistoryEventReadService` | gemeinsame Ereignisliste: Lesesicht, `asOf`, Fingerabdruck, Keyset, Zusammenführung der Quellen (`HistoryEventSource`; Publish-Läufe ab H3c) |
+| `HistoryQuery` | Filter mit strenger Validierung (`fromInput` für den späteren Web-Adapter) |
+| `HistoryCursor` | Keyset-Position, Nachfolgerbedingung je Quelle, Ordnung, Fingerabdruck |
+| `HistoryRefSealer` | versiegelte, sitzungs- und akteursgebundene Verweise und Cursor (R1) |
+| `ReadSnapshot` | explizite Lesesicht je Lesevorgang (E180) |
+| `HistoryTime` | Zeitvertrag (E185), zentrale Konstanten für das Beobachtungsalter (R2) |
+
+**Sichtbarkeit (E10, Q7, §16):**
+- Jede Anweisung, die zonenbezogene Daten liefert, enthält die Bedingung aus `ZoneAccess::readableZoneCondition()` auf
+  die Zonenspalte; für zoneadmins zusätzlich „Zone nicht gelöscht“ (`zone_history_state.deleted_at IS NULL`; ergänzt die
+  CASCADE-Wirkung von `user_zones`). Inhalte nur für admin (Audit-Ereignisse `server`, `user`, `dyndns_account`) über
+  `ActorAccess::activeCondition()` mit Rolle admin. Andere Rollen und deaktivierte Konten erhalten nichts.
+- Eine Änderungsmenge ist sichtbar, wenn mindestens ein Bestandteil sichtbar ist (Revision einer berechtigten Zone bzw.
+  für zoneadmins ein `zone`-Ereignis einer berechtigten Zone). Ausgegeben werden nur sichtbare Bestandteile; Kategorien
+  (`dns`, `audit`), Filtertreffer, Zähler und Zonenlisten entstehen nur aus ihnen. Keine Anzahl, Namen oder IDs
+  verdeckter Zonen oder Ereignisse.
+- Abhängigkeiten erscheinen nur, wenn beide Seiten sichtbar sind; Verknüpfungen (gleiche Korrelation: Drift, AutoPTR)
+  nur zu sichtbaren Änderungsmengen. Die Korrelations-ID selbst nur für admin.
+- Akteur: Name zum Zeitpunkt (`actor_label`, E10), DynDNS nur Konto-ID, System ohne Namen; Benutzer-ID nur für admin.
+- Nicht vorhanden, nicht berechtigt und ungültige Referenz ergeben identisch `null`.
+
+**Referenzen und Cursor (R1, E186):** zoneadmins erhalten keine globalen IDs (Änderungsmengen; ab H3c Läufe und Versuche)
+in Ausgaben, Verknüpfungen oder Cursor. Jeder Verweis (`ref`, `otherChangeSetRef`, Akteursfilter) und jeder Cursor ist
+mit libsodium `crypto_secretbox` (XSalsa20-Poly1305, zufällige Nonce) versiegelt; der Klartext bindet Zweck, Benutzer-ID
+und Rolle. Der Schlüssel (32 Byte) gehört zur Sitzung: Der Web-Adapter (H3d) erzeugt ihn mit
+`HistoryRefSealer::generateKey()` je Sitzung und hält ihn nur dort. Revisionen werden über (Zone, Revisionsnummer)
+referenziert. Eine Referenz ersetzt nie die Berechtigung in der Abfrage. Voraussetzung: PHP-Erweiterung `sodium`
+(Bestandteil von PHP; auf ns1 mit PHP 8.5.4 vorhanden), ohne sie scheitert der Baustein (fail-closed). admin erhält
+zusätzlich die numerischen IDs (`changeSetId`, `correlationId`, `userId`).
+
+**Lesesicht (E180):** `SET TRANSACTION ISOLATION LEVEL REPEATABLE READ` (nur nächste Transaktion) und
+`START TRANSACTION READ ONLY, WITH CONSISTENT SNAPSHOT` je Lesevorgang, danach `COMMIT`. Alle Anweisungen eines Vorgangs
+sehen denselben bestätigten Stand – auch unter einer READ-COMMITTED-Sitzung; die Sitzungseinstellung bleibt unverändert.
+Nur nicht sperrende Lesevorgänge: keine Sperren, kein Warten auf Schreibtransaktionen, kein Fehler 1020. Eine bereits
+offene Transaktion (PDO oder `@@in_transaction`) ergibt `LogicException`. Bezugszeitpunkt ist `readAt` (`NOW(6)` in der
+Lesesicht). Die Berechtigung wird in derselben Lesesicht ausgewertet; ein Entzug wirkt ab dem nächsten Lesevorgang.
+
+**Ereignisliste und Keyset (E182–E184):** Eine Zeile je Änderungsmenge (Drift und AutoPTR als eigene, verknüpfte
+Änderungsmengen). Ordnung `(ts DESC, rank ASC, id DESC)` mit `rank` 0 = Änderungsmenge, 1 = Publish-Lauf (H3c).
+Nachfolgerbedingung einer Quelle mit Rang r zur Position c: `r = c.rank` ⇒ `ts < c.ts OR (ts = c.ts AND id < c.id)`;
+`r > c.rank` ⇒ `ts <= c.ts`; `r < c.rank` ⇒ `ts < c.ts`. Jede Quelle liefert höchstens `limit + 1` Zeilen; die
+Zusammenführung bildet die Seite und `hasMore`. `asOf` = `NOW(6)` des ersten Aufrufs, als Parameter weitergegeben,
+Obergrenze und Bezug relativer Zeiträume; ein `asOf` in der Zukunft wird abgewiesen. Der Cursor trägt den
+Fingerabdruck (SHA-256) der normalisierten Abfragesemantik einschließlich `asOf`, aufgelöstem Zeitraum und geöffnetem
+Akteursfilter; ein anderer Filter weist ihn ab. Der Fingerabdruck ist kein Sicherheitsmerkmal. Neue Ereignisse nach
+`asOf` erscheinen erst nach erneutem Laden. **Grenze:** `created_at` entsteht beim INSERT kurz vor dem Commit; eine
+später committete Änderungsmenge mit älterem Zeitstempel erscheint auf Folgeseiten nur, wenn ihr Schlüssel im noch
+nicht durchlaufenen Bereich liegt, sonst erst nach erneutem Laden. Duplikate sind ausgeschlossen; weitergehende
+Garantien bestehen nicht. Filter: Zeitraum (1 h, 12 h, 24 h Standard, 7 d, 30 d, benutzerdefiniert), Kategorie, Zone,
+Operation (fester Katalog je Rolle), Akteur (versiegelte Referenz aus den Filteroptionen), Kanal, Server (in H3b nur
+Server-Audit für admin), Publish-Ergebnis (ab H3c; die Änderungsmengen-Quelle liefert dafür nichts).
+
+**Zeitvertrag (E185):** Lesende Erhebung auf ns1 am 06.12.2026: `@@global.time_zone` = `@@session.time_zone` = `SYSTEM`,
+`@@system_time_zone` = `CET`, Systemzeitzone Europe/Berlin (NTP synchron), `NOW(6) − UTC_TIMESTAMP(6)` = +01:00; die
+Anwendung setzt keine Sitzungszeitzone (`AppBootstrap::createPdo()`), die Web-Konfiguration verwendet
+`date_default_timezone_set('Europe/Berlin')`, die CLI-Skripte UTC. Der aktuelle Wert belegt nicht die Zeitzone
+historischer Zeitstempel. Vertrag: Zeitpunkte werden als gespeicherte Wanduhrzeit der Datenbank ausgegeben und als
+`timeBasis = {basis: db_wallclock, zone: null, zoneVerified: false}` gekennzeichnet; keine Umrechnung, keine Annahme
+der PHP-Zeitzone. Relative Zeiträume und Filter rechnen als Kalenderarithmetik in derselben Wanduhrzeit (exakt ohne
+Zeitumstellung im Zeitraum; sonst um die Umstellung verschoben). Ordnung und Paginierung bleiben deterministisch. Das
+Monitoring-Intervall von 5 Minuten ist auf ns1 bestätigt (`/etc/cron.d/dnsmanager_monitoring`); der Hinweis zum Alter
+einer Beobachtung gilt ab 10 Minuten (`HistoryTime::OBSERVATION_AGE_NOTICE_SECONDS`, Verwendung ab H3c, keine
+Herabstufung, kein berechnetes Alter ohne belastbare Zeitbasis).
+
+**Rückgabeverträge (H3b):**
+- Ereigniszeile: `type`, `ref`, `occurredAt`, `operation`, `channel`, `categories`, `actor`
+  {`type`, `label`, `labelSource`, `dyndnsAccountId`[, `userId`]}, `zones` [{`zoneId`, `zoneName`, `deleted`}],
+  `revisions` [{`zoneId`, `zoneName`, `revisionNo`, `kind`, `contentHash`, `isHead`, `zoneDeleted`, `diffSummary`}],
+  `auditEvents` [{`seq`, `entityType`, `entityId`, `entityLabel`, `zoneId`, `action`}]; admin zusätzlich `changeSetId`,
+  `correlationId`. Seite: `items`, `hasMore`, `nextCursor`, `asOf`, `range`, `readAt`, `limit`, `timeBasis`.
+- `getChangeSet`: Zeile + je Revision `predecessorRevisionNo` und `diff`, Audit-Ereignisse mit `changes` (wie von
+  `AuditPolicy` gespeichert), `dependencies` (beide Seiten sichtbar), `related`.
+- `getRevision`: Revision, `changeSet`, `snapshot` (Zonenfelder, Server mit `currentName`/`nameSource = current`,
+  Records, `recordCount`, `contentHash`), `diff` zur Vorgängerrevision. `compareRevisions`: `from`, `to`, `identical`,
+  `diff`. Diffs ausschließlich über `ZoneSnapshotDiff::between()` (E22) mit `summary` und `empty`.
+- `listZoneRevisions`: absteigend, versiegelter Cursor je Zone. `listFilterOptions`: Zonen (admin einschließlich
+  gelöschter), Operationen, Kanäle, Kategorien, Akteure sichtbarer Ereignisse im Zeitraum, Server (nur admin).
+- Fehler: ungültige Eingaben, Cursor und Akteursreferenzen ⇒ `InvalidArgumentException`; unbekannte bzw. fremde
+  Objekte und ungültige Verweise ⇒ `null`; inkonsistenter gespeicherter Snapshot ⇒ `RuntimeException`.
+
+**Tests (H3b):** `tests/history/h3b_pure_test.php` (Referenzen, Filter, Zeitvertrag, Keyset mit gleichen Zeitstempeln
+beider Ränge), `h3b_test.php` unter RR und RC (A Berechtigung und Abfluss, R Referenzen, L Geheimnisse und
+Ausgabeschlüssel, G Keyset, D Snapshot und Diff, C Lesekonsistenz mit deterministischen Interleavings und Sperrfreiheit),
+`h3b_static_test.php` (ST01–ST08) und `h3b_mutation_test.sh` (MH01–MH17); Einzelheiten `tests/history/README.md`.
+
+**Vorgesehen für H3c (nicht freigegeben):** Synchronisationsmodell nach dem H3a-Konzept und Nachreview (E169–E178,
+E181): L2, aktueller L3-Nachweis, Trennung letzte Beobachtung/positiver Nachweis, Zielmatrix T1–T16, Zonenmatrix Z0–Z12
+mit `pending_flag_only` als Grund innerhalb von `unknown` (R3, kein sechster Zustand), P als gemeinsamer nachweislich
+ausgelieferter Stand, Faktenleser und reiner `ZoneSyncEvaluator`, minimale Erweiterungen von R11,
+`ServerVerificationStore` und `PublishJournalReader`. **Prüfauflage vor der Freigabe:** Die L3-Präzisierung
+unterscheidet Schutz vor verspäteten älteren Anfragen (Fencing), Schutz vor abweichendem Inhalt bei gleicher SOA-Serial
+(Serial-Regeln; in `observe` nur `would_reject`, E101/E103), tatsächlich beobachtete Serial-Übereinstimmung und
+nachweisbare Inhaltsgleichheit innerhalb der betrieblichen Annahmen; ein `accept` belegt den Fencing-Modus nicht. R4:
+Zu Beginn von H3c1 wird geprüft, ob `SerialReferenceReader::forZone()` ausreicht oder der gekapselte Lesepfad
+(`SerialReferenceStore::pairRows()`) minimal erweitert wird, ohne Änderung der Serial-Strategie. E85 bleibt unverändert.
+
 ## 6. Atomare History-Erfassung
 
 | ID | Regel |
@@ -2009,7 +2119,10 @@ Vorschau aller betroffenen Zonen und Änderungen, Berechtigung für alle Zonen.
 - **Leserechte der Audit-Ereignisse (Vorgabe für H3, Q7):** Ereignisse der Typen `server`, `user` und `dyndns_account`
   nur für admin; zoneadmin sieht nur `zone`-Ereignisse seiner berechtigten Zonen (Prüfung über `ZoneAccess` in derselben
   Anweisung, E10), nie Ereignisse anderer Typen derselben Änderungsmenge. Ereignisse gelöschter Zonen nur für admin.
-  H2c enthält keinen Lesepfad.
+  H2c enthält keinen Lesepfad; umgesetzt mit H3b (Abschnitt 5n).
+- **Leserecht nach aktueller Zuweisung (H3):** Die Berechtigung richtet sich nach der aktuellen Zuweisung (`ZoneAccess`)
+  und umfasst die gesamte bisherige Historie der Zone. Globale IDs (Änderungsmengen, Publish-Läufe, Versuche) werden
+  zoneadmins nicht offengelegt; Verweise und Cursor sind sitzungsgebunden versiegelt (E186).
 
 ## 17. Core-Services (Zuständigkeiten, Entwurf)
 
@@ -2019,8 +2132,9 @@ Vorschau aller betroffenen Zonen und Änderungen, Berechtigung für alle Zonen.
 | `ZoneHistoryRecorder` | `beginZone()` (Head sperren, Vorher-Prüfung/Drift), `commitZone()`, `recordZoneDeletion()`, `linkDependency()`; nur in offener Transaktion bei gehaltener Zonensperre, sonst `LogicException` |
 | `AuditRecorder` | `record()` mit Pflicht-Schwärzung über Feld-Whitelist |
 | `PublishLedger` | Lauf-/Versuchsregistrierung (J1/J2), Ergebnisse (J4), Wiederanlauf (J6); Autocommit, Aufruf in offener Transaktion wird abgewiesen |
-| `ZoneHistoryReadService` (H3) | Revisionen paginiert, Revision, Diff, Abhängigkeiten |
-| `ZoneSyncReadService` (H3) | L1–L4, Zonen- und Zielzustände, Rückstände, Gründe |
+| `ZoneHistoryReadService` (H3b, umgesetzt) | Änderungsmengen (Quelle der Ereignisliste), Details, Revisionen paginiert, Revision mit Snapshot, Diff, Vergleich beliebiger Revisionen, Abhängigkeiten, Verknüpfungen, Audit-Lesepfad, Filteroptionen (Abschnitt 5n) |
+| `HistoryEventReadService` (H3b, umgesetzt) | gemeinsame Ereignisliste: Lesesicht, Keyset-Paginierung, Zusammenführung der Quellen (Abschnitt 5n) |
+| `ZoneSyncReadService` (H3c) | L1–L4, Zonen- und Zielzustände, Rückstände, Gründe (Modell: H3a-Konzept, Freigabe vor H3c) |
 | `ZoneDiscardService` (H4) | `plan()`, `discard(actor, zoneId, expectedHead)` |
 | `ZoneRestoreService` (H5) | `plan()`, `apply()`, Wiederherstellen und neu verteilen |
 
@@ -2042,8 +2156,8 @@ Schnittstellenerweiterungen (additiv, bestehende Ergebnisfelder unverändert):
 | **H2c** | `audit_events` für Operationen ohne DNS-Wirkung – **umgesetzt** (Abschnitt 5c, Migration 004, Tests `tests/history`) | keine Geheimnisse (Suchtest); atomar mit Fachänderung; RR und RC; Web-Golden identisch |
 | **H2d** | Publish-Journal J1–J8, Hashes, strukturierte Zielergebnisse, `unknown` bei Reaktivierung – **umgesetzt** (Abschnitt 5d, Migration 005, Tests `tests/history`) | Fehlerinjektion (Registrierung, Ergebniseintrag, Prozessende); vollständige Publish-Regression auf ns1/ns2 (ok, partial, Abbruch, Cleanup-Fehler, Full Rebuild); `changed`/`bind_dirty` unverändert |
 | **AS** | Fencing F1–F5, I-A1–I-A5, L3 nach E17, Serial-Wahl (E15/E16); Arbeitspakete AS0 (Vorprüfung, geprüft), AS1 (Agent-Fencing, umgesetzt, Abschnitt 5e), AS2 (Serial-Regel, L3), AS3 (Migration 006, umgesetzt, Abschnitt 5h), AS4 (AS4a Migration 007, umgesetzt, Abschnitt 5i; AS4b Core-Integration, umgesetzt, Abschnitt 5j), AS5 (Serial-Strategie, umgesetzt, Abschnitt 5k), AS6 (Einführung, abgenommen 04.12.2026, Abschnitt 5m), AS7 (Doku, Abschnitt 5m) – **abgeschlossen** mit der Abnahme von AS7 | Lock-Verlust mit zwei Verbindungen; veraltete Konfiguration/Cleanup; Neuanlage gleichen Namens; Agent-Neustart; Absturzsicherheit von H (F4) und fail-closed bei Persistenzfehlern (Fehlerinjektion je Datei- und Verzeichnisoperation); gestufte Einführung |
-| **H3** | Historienoberfläche: Core-Read-Services (`ZoneHistoryReadService`, `ZoneSyncReadService`) **und** Weboberfläche mit Historienliste, Filtern, Detailansichten, Vorher-/Nachher-Vergleich, Berechtigungen und Paginierung | Berechtigung in derselben Anweisung, E10, Pagination, keine Geheimnisse; Oberfläche nach `docs/UI_GUIDELINES.md` und `docs/UI_ROLE_MATRIX.md`, Web-Golden für bestehende Seiten unverändert |
-| **H4** | abgeleitete Zustände, `ZoneDiscardService` | alle Sperrgründe; Race-Tests (Lock-Wait, Gegenprobe, Mutationsprobe); Discard nur aus `pending_clean` |
+| **H3** | Historienoberfläche: Core-Read-Services (`ZoneHistoryReadService`, `ZoneSyncReadService`) **und** Weboberfläche mit Historienliste, Filtern, Detailansichten, Vorher-/Nachher-Vergleich, Berechtigungen und Paginierung. Arbeitspakete: H3a Konzeption (abgeschlossen), **H3b History Read Services (umgesetzt, Abschnitt 5n)**, H3c1/H3c2 Synchronisation und Publish Read Services, H3d globale History-Oberfläche, H3e zonenbezogene Integration, H3f Abschlussabnahme | Berechtigung in derselben Anweisung, E10, Pagination, keine Geheimnisse; Oberfläche nach `docs/UI_GUIDELINES.md` und `docs/UI_ROLE_MATRIX.md`, Web-Golden für bestehende Seiten unverändert |
+| **H4** | `ZoneDiscardService` unter Verwendung der lesenden Zustandsableitung aus H3c mit autoritativer Prüfung unter den vorgesehenen Sperren (E85 unverändert; eine Verschärfung braucht eine eigene Freigabe) | alle Sperrgründe; Race-Tests (Lock-Wait, Gegenprobe, Mutationsprobe); Discard nur aus `pending_clean` |
 | **H4b** | Gruppen-Discard | Abhängigkeitshülle, Vorschau, Berechtigung für alle Zonen |
 | **H5** | `ZoneRestoreService`, Wiederherstellen und neu verteilen | Serial monoton; DynDNS-/Systemrecords geschützt; Revalidierung; Rollback |
 
@@ -2051,7 +2165,8 @@ Schnittstellenerweiterungen (additiv, bestehende Ergebnisfelder unverändert):
 
 Reihenfolge: H2a → H2b → H2c (parallel zu H2b möglich) → H2d → AS → H3 → H4 → H4b → H5 → R.
 
-Stand 04.12.2026: H2a–H2d und AS sind abgeschlossen. Verbleibende Roadmap unverändert: H3 (History-UI, nicht begonnen),
+Stand 06.12.2026: H2a–H2d und AS sind abgeschlossen; aus H3 sind H3a (Konzeption) abgeschlossen und H3b umgesetzt.
+Verbleibende Roadmap unverändert: H3 (H3c–H3f),
 H4 (Discard), H4b (Gruppen-Discard), H5 (Restore), R (Retention). Hinweis ohne Roadmap-Erweiterung: Die Weboberfläche
 bietet keinen Einzelzonen-Publish (Abschnitt 5m).
 
@@ -2241,6 +2356,14 @@ bietet keinen Einzelzonen-Publish (Abschnitt 5m).
 | E167 | (B-M1-1) Fenster min(Beginn + 6 s, TW − 10 s), Abschnittsfrist für die Wiederholungen, sonst eine Runde | umgesetzt (B-M1-1) |
 | E168 | (B-M1-1) `serial_check.rounds` und `serial_check.elapsed_ms` (additiv) | umgesetzt (B-M1-1) |
 | B-M1-1 | Befund: Während BIND eine große Zone lädt, können Abfragen an unbeteiligte Zonen ausbleiben; AS2a-`zone_sync` kann dann nach E103 Zeile 3 mit `served_state_unknown` ablehnen (fail-closed, Teilverteilung) | behoben (E165–E168, vor AS6) |
+| E169–E178, E181 | (H3c) Synchronisationsmodell L1–L4 nach AS: L2, aktueller L3-Nachweis, letzte Beobachtung vs. positiver Nachweis, Ziel- und Zonenmatrix, P, `unverified` ohne `tracking`, `ZoneSyncEvaluator`, R11 + 2 Dateien, `ServerVerificationStore::readForZones`, `PublishJournalReader::aliveRuns` (H3a-Konzept und Nachreview, Abschnitt 5n) | **vorgesehen, nicht freigegeben** – endgültige Freigabe vor H3c einschließlich der Prüfauflage (Abschnitt 5n) |
+| E179 | (H3) Servernamen: belegter Name zum Zeitpunkt (Journal, Verifikation, Audit), sonst Server-ID mit ausdrücklich als aktuell gekennzeichnetem Namen; Snapshots (`zs1`) enthalten nur `server_id` | freigegeben (H3b); umgesetzt für Snapshots und Diffs (H3b), Journal-Namen ab H3c |
+| E180 | (H3) Explizite Lesesicht je Lesevorgang (`REPEATABLE READ`, `READ ONLY`, `WITH CONSISTENT SNAPSHOT`), unabhängig von der Sitzungsisolation; Lesestand `readAt`; keine Einbettung in offene Transaktionen | freigegeben, umgesetzt (H3b, `ReadSnapshot`) |
+| E182 | (H3) Ereignisliste: eine Zeile je Änderungsmenge bzw. Publish-Lauf; Drift, AutoPTR und DynDNS-Lauf als verknüpfte eigene Zeilen | freigegeben; Änderungsmengen umgesetzt (H3b), Publish-Läufe ab H3c |
+| E183 | (H3) Keyset-Vertrag: Ordnung (ts DESC, rank ASC, id DESC), Nachfolgerbedingung je Quelle, fixiertes `asOf`, versiegelter Cursor mit Fingerabdruck der Abfragesemantik, dokumentierte Grenze später Commits | freigegeben, umgesetzt (H3b, `HistoryCursor`, `HistoryEventReadService`) |
+| E184 | (H3) Serverseitige Filter (Zeitraum, Kategorie, Zone, Operation, Akteur, Kanal, Server, Publish-Ergebnis) mit rollenbezogener Anwendung; Seitengröße 50 (1–100) | freigegeben; umgesetzt für Änderungsmengen (H3b), Publish-Filter ab H3c |
+| E185 | (H3) Zeitvertrag: gespeicherte Wanduhrzeit der Datenbank ohne Umrechnung und ohne Annahme der PHP-Zeitzone, gekennzeichnet; relative Zeiträume als Kalenderarithmetik; Hinweis zum Beobachtungsalter ab 2 × Monitoring-Intervall (R2, Verwendung ab H3c) | freigegeben, umgesetzt (H3b, `HistoryTime`) |
+| E186 | (H3) Rollenbezogene Ausgabe mit festen Feldern; keine globalen IDs für zoneadmins (Änderungsmengen, Läufe, Versuche) in HTML, URL, JSON, Verknüpfungen und Cursor; Verweise und Cursor sitzungs- und akteursgebunden versiegelt (libsodium `crypto_secretbox`, R1); Revisionen über (Zone, Revisionsnummer) | freigegeben; umgesetzt für die History-Lesepfade (H3b), interne Fakten und `SyncViewPolicy` ab H3c |
 
 **Weitere offene Implementierungsdetails:** genaue Tabellen-/Spaltennamen und Codes;
 Einbeziehung `system/control reload` in das Fencing; Aufteilung des
@@ -2250,6 +2373,7 @@ Generators für `render_hash`; Entfernung der ungenutzten Tabelle `deployments` 
 
 | Datum | Änderung |
 |---|---|
+| 06.12.2026 | H3b umgesetzt: Abschnitt 5n (History Read Services: Sichtbarkeit, versiegelte Referenzen, Lesesicht, Keyset, Filter, Zeitvertrag, Rückgabeverträge, Tests); Register E179, E180, E182–E186 (H3b-Anteil freigegeben), E169–E178 und E181 als vorgesehen und nicht freigegeben (H3c); Abschnitte 0, 16, 17 und 18 nachgeführt |
 | 04.12.2026 | Review PR #113: `AGENT_FENCING.md` Abschnitt 11 um Geltungsbereich und Voraussetzungen (E152 ab AS4b, E118 vor Agent-Updates, keine Fachänderungen und ausgesetztes Monitoring während Migration und Code-Update, kein Moduswechsel während laufender Veröffentlichungen), die Freigabebedingungen vor der Wiederaufnahme des Publish-Betriebs sowie Abbruch und Rückfall ergänzt; Abschnitt 11 (L3) auf den umgesetzten Stand gebracht; in 5m die Publish-Sperre und den Fencing-Lauf-ID-Abgleich präzisiert und die abschließenden Kennzahlen ergänzt; keine neuen Entscheidungen |
 | 04.12.2026 | AS7: Abschnitt 5m (betriebliche Einführung AS6 mit den Stufen S0–S9, AS5-Abnahmestufen 2–4 nach E141, funktionale Nachweise, Stabilitätsphasen, End-to-End-Konsistenz, Rückbau, Endzustand der Testinstallation, Betriebshinweise); Abschnitte 0, 5j, 11, 18 und Register E141 nachgeführt; Meilenstein AS abgeschlossen; keine neuen Entscheidungen |
 | 01.12.2026 | B-M1-1 behoben: begrenzte erneute Beobachtung der Vorher-Prüfung von `zone_sync` bei vorübergehenden Ladezuständen (E165–E168), Matrix E103, Serial-Prüfung und Fristen unverändert |
