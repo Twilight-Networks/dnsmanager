@@ -1,6 +1,6 @@
 # DNS Manager – Änderungshistorie, Versionsstände, Discard und Restore: Architektur
 
-Stand: 06.12.2026 · Architektur AP1/H1 (Basis `6e8133c`) · umgesetzt bis Meilenstein H2d (Basis `14a4018`) · AS0 geprüft, AS1 (Agent-Fencing) umgesetzt, AS2a (Serial-Regel, Zustandsprüfung) umgesetzt, AS2b (Nachverifikation, Nachweis der Entfernung) umgesetzt, AS3 (Migration 006) umgesetzt, AS4a (Migration 007, Kompatibilitätsbrücke) umgesetzt, AS4b umgesetzt, AS5 (Serial-Strategie, Migration 008) umgesetzt und in allen Stufen abgenommen, E128 und B-M1-1 umgesetzt, AS6 (gestufte Einführung bis `enforce`) abgenommen 04.12.2026, AS7 (Abschlussdokumentation) · Meilenstein AS (Agent-Sicherheit) mit der Abnahme von AS7 abgeschlossen · H3a (Konzeption) abgeschlossen, H3b (History Read Services) umgesetzt
+Stand: 06.12.2026 · Architektur AP1/H1 (Basis `6e8133c`) · umgesetzt bis Meilenstein H2d (Basis `14a4018`) · AS0 geprüft, AS1 (Agent-Fencing) umgesetzt, AS2a (Serial-Regel, Zustandsprüfung) umgesetzt, AS2b (Nachverifikation, Nachweis der Entfernung) umgesetzt, AS3 (Migration 006) umgesetzt, AS4a (Migration 007, Kompatibilitätsbrücke) umgesetzt, AS4b umgesetzt, AS5 (Serial-Strategie, Migration 008) umgesetzt und in allen Stufen abgenommen, E128 und B-M1-1 umgesetzt, AS6 (gestufte Einführung bis `enforce`) abgenommen 04.12.2026, AS7 (Abschlussdokumentation) · Meilenstein AS (Agent-Sicherheit) mit der Abnahme von AS7 abgeschlossen · H3a (Konzeption) abgeschlossen, H3b (History Read Services) umgesetzt, H3c1 (Faktenleser und Publish History) umgesetzt
 
 ## 0. Status und Geltung
 
@@ -21,8 +21,9 @@ Stand: 06.12.2026 · Architektur AP1/H1 (Basis `6e8133c`) · umgesetzt bis Meile
   Core, Serial-Referenzen mit Migration 008, Write-ahead, administrative Referenzen), dazu E128 (Abschnitt 5l) und
   B-M1-1. Die betriebliche Einführung bis `enforce` auf beiden Agenten der Testinstallation ist mit **AS6** abgenommen
   und mit **AS7** dokumentiert (Abschnitt 5m); damit ist der Meilenstein AS abgeschlossen. Aus H3 ist **H3b**
-  umgesetzt (Abschnitt 5n: History Read Services ohne Oberfläche). Alle übrigen hier beschriebenen Klassen und Abläufe
-  (H3c–H3f, H4, H4b, H5 und R) existieren im Code noch nicht.
+  umgesetzt (Abschnitt 5n: History Read Services ohne Oberfläche) und **H3c1** (Abschnitt 5o: Faktenleser und Publish
+  History ohne Oberfläche und ohne Zustandsableitung). Alle übrigen hier beschriebenen Klassen und Abläufe
+  (H3c2–H3f, H4, H4b, H5 und R) existieren im Code noch nicht.
 - Freigabe: AP1/H1 am 18.11.2026 durch Thomas – Variante C (Hybridmodell aus Audit-Historie, unveränderlichen
   Zonenrevisionen mit Snapshots und separatem Publish-Journal) einschließlich der im H1-Review vereinbarten Korrekturen
   (Abschnitte 8–13) und der Entscheidungen E8, E10 und E17. Zu E15/E16 ist nur die Anforderung festgelegt, 32-Bit-Serials
@@ -1874,16 +1875,240 @@ Ausgabeschlüssel, G Keyset, D Snapshot und Diff, C Lesekonsistenz mit determini
 `h3b_static_test.php` (ST01–ST08) und `h3b_mutation_test.sh` (MH01–MH23; MH18–MH23 aus dem Review von PR #114);
 Einzelheiten `tests/history/README.md`.
 
-**Vorgesehen für H3c (nicht freigegeben):** Synchronisationsmodell nach dem H3a-Konzept und Nachreview (E169–E178,
-E181): L2, aktueller L3-Nachweis, Trennung letzte Beobachtung/positiver Nachweis, Zielmatrix T1–T16, Zonenmatrix Z0–Z12
-mit `pending_flag_only` als Grund innerhalb von `unknown` (R3, kein sechster Zustand), P als gemeinsamer nachweislich
-ausgelieferter Stand, Faktenleser und reiner `ZoneSyncEvaluator`, minimale Erweiterungen von R11,
-`ServerVerificationStore` und `PublishJournalReader`. **Prüfauflage vor der Freigabe:** Die L3-Präzisierung
-unterscheidet Schutz vor verspäteten älteren Anfragen (Fencing), Schutz vor abweichendem Inhalt bei gleicher SOA-Serial
-(Serial-Regeln; in `observe` nur `would_reject`, E101/E103), tatsächlich beobachtete Serial-Übereinstimmung und
-nachweisbare Inhaltsgleichheit innerhalb der betrieblichen Annahmen; ein `accept` belegt den Fencing-Modus nicht. R4:
-Zu Beginn von H3c1 wird geprüft, ob `SerialReferenceReader::forZone()` ausreicht oder der gekapselte Lesepfad
-(`SerialReferenceStore::pairRows()`) minimal erweitert wird, ohne Änderung der Serial-Strategie. E85 bleibt unverändert.
+**H3c:** Synchronisationsmodell, bestätigte Grundlagen (A1/A6/A7, KR, D1–D3, B1–B4) und der umgesetzte Teil H3c1
+(Faktenleser und Publish History) stehen in Abschnitt 5o. Die Prüfauflage aus H3a (L3-Präzisierung) ist dort mit
+Abschnitt „Sicherheitsannahmen“ erledigt; R4 ist mit `SerialReferenceStore::syncRowsForZone()` aufgelöst. E85 bleibt
+unverändert.
+
+## 5o. H3c – Synchronisationsmodell: bestätigte Grundlagen und Festlegungen H3c1 (umgesetzt)
+
+**Freigabe (06.12.2026):** Thomas und das externe Review haben die H3c-Übergabe ausgewertet. Bestätigt als Grundlage der
+weiteren Implementierung: die Architektur des Synchronisationsmodells (E169–E178, E181), die bedingten
+Sicherheitsannahmen A1/A6/A7, die Konfliktauflösung KR1–KR4, die Entscheidungen D1–D3 und die Auflösung von R4.
+**H3c1 (Faktenleser und Publish History) ist freigegeben und umgesetzt** mit den verbindlichen Ergänzungen B1–B4.
+**H3c2 (fachliche Zustandsableitung, `ZoneSyncEvaluator`, `SyncViewPolicy`) ist ausdrücklich nicht freigegeben**; die
+Matrizen unten sind die bestätigte Grundlage, keine Implementierung.
+
+### Sicherheitsannahmen (A1 als bedingte betriebliche Annahme)
+
+1. **Beobachtete Fakten (gespeichert, gemessen)**
+   - F1: Mit `last_state = verified` lieferte BIND zum Zeitpunkt `last_observed_at` genau die Serial der verwalteten Datei
+     aus (CHECK `chk_zsv_last_state`). Inhaltsgleichheit ist damit nicht belegt (E107).
+   - F2: `last_file_hash` ist der SHA-256 der verwalteten Datei zum selben Beobachtungszeitpunkt (Agent-Vertrag AS2b/AS4b).
+   - F3: Zu jedem Versuch sind `file_hash` und `soa_serial` gespeichert (Registrierung J2, unveränderlich).
+   - F4: Agent-Berichte je Anfrage: `effect`, Reload-Ergebnis, installierter Stand und Fencing-Entscheidung im Journal; die
+     Serial-Entscheidung (`agent_check`: `decision`, `code`) nur in den Serial-Referenzen. Ein erfolgreicher Reload belegt
+     nicht, welcher Inhalt geladen wurde.
+2. **Durch AS5 und die Agent-Regeln gestützte Schlussfolgerungen**
+   - S1: Jeder Versuch nach der AS5-Epoche erhält eine Serial, die nach RFC 1982 neuer ist als jede bindende Referenz des
+     normalisierten Namens (E130, zonenweite Referenz D19); innerhalb dieser Referenzmenge wird eine Serial nicht für
+     anderen Inhalt wiederverwendet – nicht über einen Serial-Umlauf im 32-Bit-Raum hinweg, nicht für Stände vor der
+     Epoche, nicht nach einem Datenbank-Restore ohne Restore-Abgleich, nicht für verlorene Referenzen (A7).
+   - S2: In `enforce` lehnt der Agent gleiche Serial mit anderem Inhalt (`serial_conflict`) und ältere Serial
+     (`stale_serial`) ab; in `observe` meldet er beides nur als `would_reject` und übernimmt trotzdem (E101/E103,
+     `agent/inc/dns_state.php`, `serialReject()`).
+   - S3: Der Agent lädt nach jedem Schreibvorgang unter seiner Sperre neu und prüft in `conf_sync` (as2) erneut die
+     ausgelieferte Serial.
+3. **Betriebliche Voraussetzungen:** V1 keine Änderungen an Zonendateien oder BIND-Konfiguration außerhalb des Agenten,
+   keine externen Reloads während gesetzter Sentinels (E160); V2 kein Datenbank-Restore ohne den Abgleich nach
+   `AGENT_FENCING.md` §10; V3 die Agenten gehören zur eigenen Installation (E74); V4 die bindenden Serials einer Zone
+   liegen innerhalb des RFC-1982-Fensters.
+4. **Nicht belegbare Annahmen**
+   - A1 (bedingt): Liefert BIND die Serial der verwalteten Datei aus (F1) und gibt es weder einen Serial-Konflikt (T13c)
+     noch einen Verstoß gegen S1 oder V1–V4, dann entspricht der geladene Inhalt dem Dateiinhalt (F2). Unter einem
+     Serial-Konflikt in `observe` gilt A1 ausdrücklich nicht.
+   - A6: Nach der Beobachtung wird keine verspätete Anfrage eines älteren Laufs mehr wirksam – abgesichert nur in
+     `enforce` (F1/F2 des Fencings); ein `accept` belegt den Modus nicht.
+   - A7: Eine Beobachtung, deren Speicherung mit `lost` endete, hinterlässt keine Spur (AS5-Grenze).
+
+Positive Aussagen beziehen sich immer auf ihren Beobachtungszeitpunkt und diese Voraussetzungen.
+
+### Begriffe je Zone z und aktuellem Ziel t (Grundlage H3c2)
+
+- T = aktuelle Ziele (`zone_servers ⋈ servers`, `active = 1`). Kanal möglicherweise wirksam: `ok`, `unknown`,
+  `abandoned`, `sending` (toter Lauf ⇒ `unknown`, J5); `failed` = sicher nicht zugestellt; `rejected` = Bestand
+  unverändert. Versuch relevant für t: `zone_sync` oder `conf_sync` möglicherweise wirksam oder abgelehnt mit
+  (Fencing-)Code `stale_fence|stale_serial|serial_conflict|serial_undefined`.
+- A_reg(t): neuester Versuch von z mit t registriert; A_eff(t): davon neuester möglicherweise wirksamer; R_t: höchste
+  Lauf-ID der für t relevanten Versuche; O_t: aktuelle Beobachtung (`last_*`; `verified_*` nur historisch, E171);
+  M_t: ID der geordneten Spiegelzeile von O_t in den Serial-Referenzen (Quelle = `last_method`, `zone_verify` ≙
+  `monitoring`, `run_key = last_run_id`, gleiche Werte, `order_certain = 1`, höchste ID).
+- K: Versuche von z, die t registriert haben, mit `file_hash = last_file_hash` und
+  `soa_serial = last_served_serial = last_file_serial`; S_t = höchste ID in K.
+- Konflikt: `agent_check` des Paars (normalisierter Name × t) mit `decision = would_reject` und Serial-Code; aufgelöst
+  nur nach KR. Epoche: erste Referenzzeile `source = epoch`.
+
+### Zielmatrix (erster Treffer gilt; Prüfreihenfolge = Tabellenreihenfolge)
+
+| # | Bedingung | Zustand | Grund intern | Grund öffentlich |
+|---|---|---|---|---|
+| T1 | im Lesestand ein Lauf `running` mit Versuch von z, der t registriert hat | `unknown` | `publish_in_progress` / `publish_interrupted` | `publication_running` |
+| T2 | kein Versuch von z hat t je registriert | `never_confirmed` | `never_published_to_target` | `never_published_to_target` |
+| T3 | nach M_t (ohne M_t: nach dem letzten Versuch für t) für (Name, t): Verlustmarke, `intent` ohne Abschluss, Beobachtung oder `agent_check` mit `order_certain = 0` (auch ohne Serial-Werte); eine administrative Referenz hebt das nicht auf | `unknown` | `reference_incomplete` | `verification_pending` |
+| T4 | Reaktivierung von t mit Änderungsmengen-ID > `history_watermark` des Laufs `last_run_id` (ohne O_t: > Wasserstand von R_t) | `unknown` | `server_reactivated` | `target_confirmation_pending` |
+| T5 | kein O_t | `unknown` | `legacy_only` / `no_observation` | `verification_pending` |
+| T6 | `last_run_id < R_t` | `unknown` | `observation_outdated` / `stale_rejection` | `verification_pending` |
+| T7 | Cleanup auf t mit `partial`, `unknown`, `abandoned` oder `sending` (toter Lauf) in Lauf R mit R > `last_run_id` oder (R = `last_run_id` und `last_method = conf_sync`) | `unknown` | `cleanup_after_observation` | `verification_pending` |
+| T8 | O_t ohne Spiegelzeile und `last_observed_at` nach der Epoche | `unknown` | `observation_unmirrored` | `verification_pending` |
+| T9 | `last_state = unknown` | `unknown` | `observation_unknown:<last_reason>` | `verification_failed` |
+| T10 | `last_state = still_served` | `unknown` | `served_file_unknown` | `verification_failed` |
+| T11 | `last_state = absent` | `differs` | `not_served` | `not_served` |
+| T12 | `last_state = serial_differs` | `differs` | `serial_differs` | `serial_mismatch` |
+| T13a | Hash-Treffer ohne Serial-Gleichheit oder K mehrdeutig (verschiedene `content_hash`/`revision_basis`/`revision_no`) – **vor T13** (B2) | `unknown` | `contradicting_evidence` / `ambiguous_file_match` | `verification_failed` |
+| T13 | `verified`, K leer (kein Hash-Treffer) | `differs` | `unknown_file` | `unknown_file` |
+| T13b | S_t für t nicht möglicherweise wirksam | `unknown` | `contradicting_evidence` | `verification_failed` |
+| T13c | nicht aufgelöster Serial-Konflikt des Paars (D1), unabhängig vom Versuch, bei dem er auftrat | `unknown` | `serial_decision_conflict` | `verification_pending` |
+| T13d | S_t vor der AS5-Epoche registriert (S1 greift nicht) | `unknown` | `pre_epoch_evidence` | `verification_pending` |
+| T14 | S_t = A_eff(t) | `in_sync` | – | – |
+| T15 | S_t ≠ A_eff(t), gleicher `render_hash` | `content_equal` | `serial_divergent` | `serial_divergent` |
+| T16 | S_t älter als A_eff(t) | `behind` | `older_publication` | `older_publication` |
+
+Zu T3 (B1): Die Fakten enthalten zusätzlich Referenzlücken durch AS5-fremde Läufe (Rückfall) und fehlende Epoche bzw.
+Laufmarken; ihre Einordnung in die Matrix wird mit der H3c2-Freigabe festgelegt (keine Aufhebung durch administrative
+Referenzen). T14–T16 sind Information; die Zone wertet S_t aus. Fencing-`would_reject` beim ausgelieferten Versuch ist nur
+L2-Hinweis (`fence_would_reject`, admin). Rückstände ohne Zustandswirkung: Server ∉ T mit O in
+`verified|serial_differs|still_served` ⇒ `residue`; zugewiesener deaktivierter Server ⇒ `residue_inactive_server`;
+`unknown` ⇒ `residue_unknown`; `absent` ⇒ kein Rückstand.
+
+**Konfliktauflösung KR:** Ein Konflikt K ist aufgelöst, wenn KR1 ein späterer Versuch B für dasselbe Ziel einen
+geordneten `agent_check` mit `decision = accept` ohne Serial-Code hat; KR2 `B.soa_serial` nach RFC 1982 `newer` ist als
+jede Serial von K (neue Serial des konfliktbehafteten Versuchs, Datei- und ausgelieferte Serial seines `agent_check`);
+KR3 die aktuelle Beobachtung `verified` mit Hash und Serial von B ist (B = S_t); KR4 die Beobachtung aktuell (T6) und
+ohne T3-Befund ist. Gleiche oder nicht eindeutig neuere Serial löst nichts auf; eine nicht bestimmbare neue Serial von K
+(fehlender oder mehrdeutiger Journal-Bezug, B3) löst nichts auf. Ein `reject` (enforce) ist kein Konflikt im Sinn von
+T13c; er hat den Bestand nicht verändert und wirkt nur über T6.
+
+### Zonenmatrix (erster Treffer gilt; genau fünf Zustände und gelöscht)
+
+| # | Bedingung | Zustand | Grund |
+|---|---|---|---|
+| Z0 | Zone gelöscht | gelöscht (nur admin, kein Sync-Zustand) | `deleted` |
+| Z1 | Lauf `running` mit Versuch von z im Lesestand oder `changed = 2` | `unknown` | `publish_in_progress` / `publish_interrupted` |
+| Z2 | kein Head | `unknown` | `no_head` |
+| Z3 | aktueller `zs1`-Hash (nicht sperrend im Lesestand) ≠ `head_hash` | `unknown` | `unrecorded_change` |
+| Z5 | T = ∅ – **vor Z4**, auch ohne jeden Versuch (B4) | `unknown` | `no_targets` |
+| Z4 | kein Versuch für diese `zone_id` | `unverified` | `never_published` |
+| Z6 | ein Ziel `unknown` oder `never_confirmed` | `unknown` | Grund des Ziels |
+| Z7 | ein Ziel `differs` oder S_t nicht identisch | `partial` | `targets_diverge` / `serial_divergent` |
+| Z8 | P mit `revision_basis ≠ head` | `unknown` | `published_without_revision` |
+| Z9 | `P.content_hash = head_hash` ∧ `changed = 0` | `synced` | – |
+| Z10 | `P.content_hash ≠ head_hash` ∧ `changed = 1` | `pending_clean` | `pending` |
+| Z11 | `P.content_hash = head_hash` ∧ `changed = 1` | `unknown` | `pending_flag_only` |
+| Z12 | `P.content_hash ≠ head_hash` ∧ `changed = 0` | `unknown` | `head_differs_without_pending` |
+
+`changed` (0/1/2) und `bind_dirty` werden zusätzlich als eigenständige operative Information ausgegeben, nie aus dem
+Sync-Zustand abgeleitet; kein sechster Zustand; `pending_flag_only` ist nie Discard-fähig.
+
+**P-Vertrag:** P existiert ⇔ T ≠ ∅ ∧ alle t ∈ T in {`in_sync`, `content_equal`, `behind`} ∧ alle S_t identisch; P := S_t.
+Ausgabe: Versuch, Lauf, `revision_basis`, `revision_no` (nur `head`), `content_hash`, `render_hash`, `file_hash`,
+`soa_serial`, ältester `last_observed_at` der Ziele. Nur nachweislich wirksame Versuche (S_t) begründen P; Hash UND
+Serial; mehrdeutig ⇒ kein P; kein Abfragefenster; nie gespeichert; nie aus Revisionsnummern. Ein späterer, für alle Ziele
+nicht wirksamer Versuch ändert P nicht; ein möglicherweise wirksamer Versuch wirkt über T6, bis eine neuere Beobachtung
+vorliegt.
+
+**Verbindliche Vektoren (H3c2):** SZ-B1 (Lauf 60 verifiziert, Lauf 61 `failed` ⇒ P = Lauf 60, `pending_clean`) mit
+SZ-B1b–h (Timeout, `rejected`, `stale_fence`, `abandoned`, Teilverteilung) und:
+
+| Vektor | Ausgangslage | Erwartet |
+|---|---|---|
+| SZ-A1a | observe; Versuch X (Serial s, Hash hx) verifiziert; danach Versuch Y mit derselben Serial s und anderem Inhalt (nur über V1/V2-Verletzung erreichbar), `agent_check` `would_reject/serial_conflict`, `effect = applied`; Beobachtung `verified`, Serial s, Hash hy | Ziel `unknown` (`serial_decision_conflict`), nicht `in_sync` zu Y |
+| SZ-A1b | wie a, danach Versuch Z mit `accept`, Serial z `newer` als s, verifiziert mit Hash und Serial von Z | `in_sync` zu Z (Konflikt aufgelöst) |
+| SZ-A1c | wie b, Beobachtung zeigt weiter Serial s bzw. Hash hy | nicht aufgelöst; T16 bzw. T13: `unknown` oder `differs` |
+| SZ-A1d | späterer Versuch mit Serial = s, Inhalt wie Y (`unchanged`) | nicht aufgelöst (KR2), `unknown` |
+| SZ-A1e | enforce: Y mit `reject/serial_conflict`; spätere Beobachtung zeigt X, Lauf aktuell | kein T13c; `in_sync` zu X, sofern T6 erfüllt |
+| SZ-A1f | Konfliktzeile mit `order_certain = 0` | T3: `unknown` (`reference_incomplete`) |
+| SZ-A1g | ausgelieferter Versuch vor der AS5-Epoche | T13d: `unknown` (`pre_epoch_evidence`) |
+
+Zusätzlich für H3c2: je Regel T1–T16, T13a–d und Z0–Z12 mindestens ein Vektor, insbesondere T13a vor T13 (Hash-Treffer
+ohne Serial-Gleichheit, B2) und Z5 vor Z4 (leere Zielmenge ohne Versuch, B4).
+
+### Entscheidungen D1–D3
+
+- **D1:** Serial-`would_reject` ⇒ `unknown`/`serial_decision_conflict`, bis KR1–KR4 erfüllt sind (T13c, paarweise).
+- **D2:** Angezeigt wird nur der gespeicherte Beobachtungszeitpunkt, gekennzeichnet nach E185; kein numerisches Alter und
+  kein Schwellenhinweis, solange die Zeitbasis nicht belegt ist (`timeBasis.zoneVerified = false`). Die Konstante
+  `HistoryTime::OBSERVATION_AGE_NOTICE_SECONDS` = 600 bleibt für eine spätere, belegte Zeitbasis bestehen. E185
+  unverändert.
+- **D3:** Filter „Publish-Ergebnis“ und angezeigte Ergebnisbezeichnung je Versuch verwenden für beide Rollen dieselbe
+  Kategorie, gebildet nur aus dem gespeicherten `outcome` autorisierter Versuche in der Lesesicht, ohne Live-Sperrabfrage:
+  `published` („veröffentlicht (operativ)“ – nie „synchron“), `partial` („teilweise“), `failed` („fehlgeschlagen“),
+  `unknown` („Offen / Unbekannt“ = `outcome` NULL oder `abandoned`; Wert aus `HistoryQuery::PUBLISH_RESULTS`, H3b
+  unverändert). Nur admin erhält zusätzlich den Laufstatus nach J5 (`running`, `unknown`, `finished`, `abandoned`, mit
+  Live-Sperrprüfung) und `publish_runs.result` – eigene Felder, keine Filtergrundlage.
+
+### Verbindliche Ergänzungen der H3c1-Freigabe (B1–B4)
+
+- **B1 – AS5-Laufmarken und Epoche:** Der Faktenvertrag bildet fehlende Epoche, Versuche vor/an/nach der Epochengrenze,
+  fehlende Laufmarke, AS5-fremden Lauf bzw. Rückfall (as2-`zone_sync` nach der Epoche ohne Laufmarke, Regel des
+  `SerialReferenceReader`) und fehlende oder unvollständige Referenzdaten ab. Eine administrative Referenz ersetzt keinen
+  fehlenden Synchronisationsnachweis. Serial-Auswahl und Ablöseregeln unverändert.
+- **B2 – Priorität T13a vor T13:** Ein Hash-Treffer ohne Serial-Übereinstimmung wird nicht durch „K leer“ abgefangen; die
+  Fakten (`hashMatches` neben `candidates`) stellt H3c1 bereit, Auswertung und Vektor folgen mit H3c2.
+- **B3 – Historische Konfliktreferenzen:** Für KR2 stehen die neue Serial des konfliktbehafteten Versuchs (über den
+  Journal-Bezug `attempt_id` × `server_id`, auch für frühere Zonen-IDs desselben normalisierten Namens) sowie dessen
+  Datei- und ausgelieferte Serial intern bereit; fehlt der Bezug oder ist er nicht eindeutig, ist die neue Serial `null`
+  (keine Auflösung). Keine Offenlegung früherer Zonen-IDs, Versuche oder interner Fakten gegenüber zoneadmins.
+- **B4 – Leere Zielmenge:** `unknown`/`no_targets` auch ohne jeden Versuch; Z5 vor Z4.
+
+### H3c1 – umgesetzte Bausteine
+
+| Baustein | Aufgabe |
+|---|---|
+| `PublishHistoryReadService` (neu, `web/inc/app/publish/`) | Quelle „Publish-Läufe“ (Rang 1) der gemeinsamen Ereignisliste; `getPublishRun`, `listAttemptsForRevision`; `PublicationHistorySource` (Veröffentlichungen einer Revision, Publish-Akteure und -Operationen für die Filteroptionen) |
+| `ZoneSyncReadService` (neu, intern) | nur `getZoneSyncFacts(Actor, zoneId)`: alle Fakten in einer Lesesicht |
+| `ZoneSyncFacts` (neu, intern) | unveränderliche Fakten und rein abgeleitete Faktenteile (Laufmerkmale, M_t, Konflikte, Referenzlücken, Treffer) – keine Zustandsableitung |
+| `PublicationHistorySource` (neu, `web/inc/app/history/`) | interne Schnittstelle: die History-Lesepfade kennen das Journal nicht (R11) |
+| `ServerVerificationStore::readForZone()` | Beobachtungen der Zone, feste Spalten, Berechtigung in der Anweisung (E178; einziger Leser bleibt) |
+| `SerialReferenceStore::syncRowsForZone()` | alle Referenzzeilen des normalisierten Namens (auch frühere Zonen-IDs, ungeordnete Zeilen ohne Werte, Verlust, offene intents, Admin), feste Spalten `SYNC_COLUMNS`, Berechtigung in der Anweisung (R4) |
+| `PublishJournalReader::aliveRuns()`, `reactivationsForZone()` | gebündelte J5-Lebendigkeit (E181); Reaktivierungen der zugewiesenen Server (E70) mit Berechtigung |
+| `ZoneSnapshotReader::readInSnapshot()` | aktueller Inhalt nicht sperrend in der Lesesicht, gleiche Spalten und `fromRows` wie `lockAndRead()` (Z3) |
+| `ZoneHistoryReadService` | `getRevision` liefert `publications`; `listFilterOptions` ergänzt Publish-Operationen und -Akteure (über `PublicationHistorySource`, gleiche Lesesicht) |
+
+**Publish History – Verträge:**
+- Sichtbarkeit: admin über `ActorAccess::activeCondition()` (Rolle admin); zoneadmin nur Läufe mit mindestens einem
+  sichtbaren Versuch (`ZoneAccess::readableZoneCondition()` auf `zone_id` des Versuchs, zusätzlich „Zone nicht
+  gelöscht“). Ausgegeben werden nur sichtbare Versuche; Zähler (`counts` je D3-Kategorie) nur über sie.
+- Kombinierte Filter: Zone, Ergebnis (D3) und Zielserver gelten für denselben sichtbaren Versuch (und dessen Zielzeile);
+  ein Lauf trifft nur, wenn ein einzelner Versuch alle Kriterien erfüllt. Weitere Filter: Zeitraum (`started_at`),
+  Operation, Kanal, Akteur, Kategorie (`all`/`publish`). Nachfolger nach `successorCondition(1, pr.started_at, pr.id)`.
+- Operation (nicht gespeichert, abgeleitet): `kind = all` ⇒ `publish.all`; `kind = zone` mit DynDNS-Akteur ⇒
+  `publish.dyndns`; sonst `publish.zone`. Die Verknüpfung DynDNS-Änderung ↔ Lauf ist die Korrelation (nur admin).
+- Laufzeile zoneadmin: `type`, `ref`, `occurredAt`, `operation`, `channel`, `categories`, `actor`, `zones`
+  [{`zoneId`, `zoneName`, `revisionNo`, `result`}], `counts`. admin zusätzlich `runId`, `correlationId`, `status` (J5),
+  `result`, `fullRebuild`, `cleanup`; in `zones` zusätzlich `attemptId`, `revisionBasis`, `zoneDeleted`, `targetCount`.
+  Akteur: aktueller Benutzername mit `labelSource = current` (Publish-Läufe speichern keinen Namen, E179), DynDNS nur
+  Konto-ID, Benutzer-ID nur admin.
+- Detail (`getPublishRun`): zoneadmin je sichtbarem Versuch Ziele mit `serverId`, `serverName` (historisch), `state`
+  (`running|delivered|failed|rejected|unknown`) und öffentlichem `reason` – keine Fehlertexte, HTTP-Status, Agent- oder
+  Fencing-Felder. admin vollständig: Kanäle (gespeichert und wirksam nach J5), `*_error_detail`, HTTP-Status,
+  Agent-Felder, Fencing-Codes, Verifikationswerte, L2 nach E169 (`confirmed|legacy|not_confirmed`, nur Anzeige),
+  Cleanup, Wasserstand, angefragte Zone.
+- Revisionen: `getRevision` liefert `publications` (Versuche mit `revision_basis = head` dieser Revision) mit versiegelter
+  Laufreferenz; admin zusätzlich Lauf- und Versuchs-ID.
+
+**Faktenleser – Verträge:** Eine Lesesicht, feste Lesereihenfolge (Phasen `zone`, `content`, `assignments`, `attempts`,
+`targets`, `verification`, `serial_refs`, `name_journal`, `cleanup`, `runs`, `reactivations`, `system`). Jede
+zonenbezogene Anweisung verbindet `zones z` mit der Bedingung aus `ZoneAccess::readableZoneCondition()` auf `z.id`;
+ausgenommen sind nur installationsweite AS5-Marken (`epoch()`, `runMarkers()`) und die Lebendigkeit bereits berechtigt
+gelesener Läufe. Gelöschte Zone: nur admin erhält „gelöscht“ (Z0), sonst `null`. Inhalt: Zone, Head, `changed`,
+`bind_dirty`, aktueller `zs1`-Hash, Ziele und deaktivierte Zuweisungen, alle Versuche und Zielzeilen der `zone_id`,
+Beobachtungen mit `mirrorRefId` (M_t), Referenzzeilen (frühere Zonen-IDs mit `sameZone = false`), Epoche und
+Laufmarken, Journal-Zielzeilen des normalisierten Namens, Läufe mit Status, Wasserstand, J5, AS5-Laufmarke und
+Epochenlage (`before|at|after|none`), Konflikte mit `newSerial`/`newSerialKnown` (B3), Referenzlücken
+(`fallback_run`, `open_intent`, `loss`, `uncertain_order`, `unmirrored_observation`; B1, ohne Admin-Aufhebung) und
+`adminRefIds` getrennt, Treffer je Server (`hashMatches`, `candidates`; B2), Reaktivierungen, Cleanup-Ergebnisse ab dem
+kleinsten Beobachtungsschlüssel der zugewiesenen Server (T7). Nicht aus Adaptern aufrufbar (statisch geprüft).
+**Grenzen:** Die Lebendigkeit ist der Live-Sperrzustand zum Lesezeitpunkt (ein nach Beginn der Lesesicht beendeter Lauf
+gilt als nicht lebendig, konservativ `unknown`); die Ableitung ist eine Lese-Sicht, H4 prüft unter Sperren erneut.
+
+**Tests (H3c1):** `tests/history/h3c1_test.php` unter RR und RC mit Daten aus dem echten `PublishService` und dem
+Ersatz-Agenten (legacy/observe): PA Berechtigung und Informationsabfluss (Liste, Detail, Revisionen, Filteroptionen,
+kombinierte Filter, DynDNS, Fehlertexte, gelöschte Zone, Entzug, Referenzen, D3), PE gemeinsame Ereignisliste
+(Seitengrößen, Ties beider Ränge mit überlappenden IDs, Kategorien, laufender Lauf nach J5), SF Fakten (Berechtigung der
+Lesemethoden, Drift, M_t, ungeordnete Beobachtung ohne Werte, Verlust trotz Admin-Referenz, Cleanup, Reaktivierung,
+B1 Epoche/Laufmarken/Rückfall, B2 Treffer, B3 historische Konfliktreferenzen), SC Lesekonsistenz (nebenläufiger Publish
+während der Lesesicht ohne Lock-Wait, Liste und Detail, Lesesicht-Vertrag); `h3c1_static_test.php` (SS01–SS11) und
+`h3c1_mutation_test.sh` (MC01–MC24).
 
 ## 6. Atomare History-Erfassung
 
@@ -2137,6 +2362,9 @@ Vorschau aller betroffenen Zonen und Änderungen, Berechtigung für alle Zonen.
 - **Leserecht nach aktueller Zuweisung (H3):** Die Berechtigung richtet sich nach der aktuellen Zuweisung (`ZoneAccess`)
   und umfasst die gesamte bisherige Historie der Zone. Globale IDs (Änderungsmengen, Publish-Läufe, Versuche) werden
   zoneadmins nicht offengelegt; Verweise und Cursor sind sitzungsgebunden versiegelt (E186).
+- **Publish History und Synchronisationsfakten (H3c1, Abschnitt 5o):** zoneadmins sehen Publish-Läufe nur über sichtbare
+  Versuche berechtigter, nicht gelöschter Zonen – ohne Laufstatus, Laufergebnis, Cleanup, Agent- und Fehlerdaten, Lauf-
+  und Versuchs-IDs oder Korrelation. Die internen Synchronisationsfakten verlassen den Core nicht.
 
 ## 17. Core-Services (Zuständigkeiten, Entwurf)
 
@@ -2148,7 +2376,8 @@ Vorschau aller betroffenen Zonen und Änderungen, Berechtigung für alle Zonen.
 | `PublishLedger` | Lauf-/Versuchsregistrierung (J1/J2), Ergebnisse (J4), Wiederanlauf (J6); Autocommit, Aufruf in offener Transaktion wird abgewiesen |
 | `ZoneHistoryReadService` (H3b, umgesetzt) | Änderungsmengen (Quelle der Ereignisliste), Details, Revisionen paginiert, Revision mit Snapshot, Diff, Vergleich beliebiger Revisionen, Abhängigkeiten, Verknüpfungen, Audit-Lesepfad, Filteroptionen (Abschnitt 5n) |
 | `HistoryEventReadService` (H3b, umgesetzt) | gemeinsame Ereignisliste: Lesesicht, Keyset-Paginierung, Zusammenführung der Quellen (Abschnitt 5n) |
-| `ZoneSyncReadService` (H3c) | L1–L4, Zonen- und Zielzustände, Rückstände, Gründe (Modell: H3a-Konzept, Freigabe vor H3c) |
+| `PublishHistoryReadService` (H3c1, umgesetzt) | Quelle „Publish-Läufe“ der Ereignisliste, Laufdetails, Veröffentlichungen je Revision, Publish-Filteroptionen (Abschnitt 5o) |
+| `ZoneSyncReadService` (H3c1 Faktenleser umgesetzt; H3c2 nicht freigegeben) | H3c1: interne Synchronisationsfakten (`ZoneSyncFacts`); H3c2: L1–L4, Zonen- und Zielzustände, Rückstände, Gründe über den reinen `ZoneSyncEvaluator` (Abschnitt 5o) |
 | `ZoneDiscardService` (H4) | `plan()`, `discard(actor, zoneId, expectedHead)` |
 | `ZoneRestoreService` (H5) | `plan()`, `apply()`, Wiederherstellen und neu verteilen |
 
@@ -2170,7 +2399,7 @@ Schnittstellenerweiterungen (additiv, bestehende Ergebnisfelder unverändert):
 | **H2c** | `audit_events` für Operationen ohne DNS-Wirkung – **umgesetzt** (Abschnitt 5c, Migration 004, Tests `tests/history`) | keine Geheimnisse (Suchtest); atomar mit Fachänderung; RR und RC; Web-Golden identisch |
 | **H2d** | Publish-Journal J1–J8, Hashes, strukturierte Zielergebnisse, `unknown` bei Reaktivierung – **umgesetzt** (Abschnitt 5d, Migration 005, Tests `tests/history`) | Fehlerinjektion (Registrierung, Ergebniseintrag, Prozessende); vollständige Publish-Regression auf ns1/ns2 (ok, partial, Abbruch, Cleanup-Fehler, Full Rebuild); `changed`/`bind_dirty` unverändert |
 | **AS** | Fencing F1–F5, I-A1–I-A5, L3 nach E17, Serial-Wahl (E15/E16); Arbeitspakete AS0 (Vorprüfung, geprüft), AS1 (Agent-Fencing, umgesetzt, Abschnitt 5e), AS2 (Serial-Regel, L3), AS3 (Migration 006, umgesetzt, Abschnitt 5h), AS4 (AS4a Migration 007, umgesetzt, Abschnitt 5i; AS4b Core-Integration, umgesetzt, Abschnitt 5j), AS5 (Serial-Strategie, umgesetzt, Abschnitt 5k), AS6 (Einführung, abgenommen 04.12.2026, Abschnitt 5m), AS7 (Doku, Abschnitt 5m) – **abgeschlossen** mit der Abnahme von AS7 | Lock-Verlust mit zwei Verbindungen; veraltete Konfiguration/Cleanup; Neuanlage gleichen Namens; Agent-Neustart; Absturzsicherheit von H (F4) und fail-closed bei Persistenzfehlern (Fehlerinjektion je Datei- und Verzeichnisoperation); gestufte Einführung |
-| **H3** | Historienoberfläche: Core-Read-Services (`ZoneHistoryReadService`, `ZoneSyncReadService`) **und** Weboberfläche mit Historienliste, Filtern, Detailansichten, Vorher-/Nachher-Vergleich, Berechtigungen und Paginierung. Arbeitspakete: H3a Konzeption (abgeschlossen), **H3b History Read Services (umgesetzt, Abschnitt 5n)**, H3c1/H3c2 Synchronisation und Publish Read Services, H3d globale History-Oberfläche, H3e zonenbezogene Integration, H3f Abschlussabnahme | Berechtigung in derselben Anweisung, E10, Pagination, keine Geheimnisse; Oberfläche nach `docs/UI_GUIDELINES.md` und `docs/UI_ROLE_MATRIX.md`, Web-Golden für bestehende Seiten unverändert |
+| **H3** | Historienoberfläche: Core-Read-Services (`ZoneHistoryReadService`, `ZoneSyncReadService`) **und** Weboberfläche mit Historienliste, Filtern, Detailansichten, Vorher-/Nachher-Vergleich, Berechtigungen und Paginierung. Arbeitspakete: H3a Konzeption (abgeschlossen), **H3b History Read Services (umgesetzt, Abschnitt 5n)**, **H3c1 Faktenleser und Publish History (umgesetzt, Abschnitt 5o)**, H3c2 fachliche Zustandsableitung (nicht freigegeben), H3d globale History-Oberfläche, H3e zonenbezogene Integration, H3f Abschlussabnahme | Berechtigung in derselben Anweisung, E10, Pagination, keine Geheimnisse; Oberfläche nach `docs/UI_GUIDELINES.md` und `docs/UI_ROLE_MATRIX.md`, Web-Golden für bestehende Seiten unverändert |
 | **H4** | `ZoneDiscardService` unter Verwendung der lesenden Zustandsableitung aus H3c mit autoritativer Prüfung unter den vorgesehenen Sperren (E85 unverändert; eine Verschärfung braucht eine eigene Freigabe) | alle Sperrgründe; Race-Tests (Lock-Wait, Gegenprobe, Mutationsprobe); Discard nur aus `pending_clean` |
 | **H4b** | Gruppen-Discard | Abhängigkeitshülle, Vorschau, Berechtigung für alle Zonen |
 | **H5** | `ZoneRestoreService`, Wiederherstellen und neu verteilen | Serial monoton; DynDNS-/Systemrecords geschützt; Revalidierung; Rollback |
@@ -2179,8 +2408,8 @@ Schnittstellenerweiterungen (additiv, bestehende Ergebnisfelder unverändert):
 
 Reihenfolge: H2a → H2b → H2c (parallel zu H2b möglich) → H2d → AS → H3 → H4 → H4b → H5 → R.
 
-Stand 06.12.2026: H2a–H2d und AS sind abgeschlossen; aus H3 sind H3a (Konzeption) abgeschlossen und H3b umgesetzt.
-Verbleibende Roadmap unverändert: H3 (H3c–H3f),
+Stand 06.12.2026: H2a–H2d und AS sind abgeschlossen; aus H3 sind H3a (Konzeption) abgeschlossen sowie H3b und H3c1
+umgesetzt. Verbleibende Roadmap unverändert: H3 (H3c2 nach gesonderter Freigabe, H3d–H3f),
 H4 (Discard), H4b (Gruppen-Discard), H5 (Restore), R (Retention). Hinweis ohne Roadmap-Erweiterung: Die Weboberfläche
 bietet keinen Einzelzonen-Publish (Abschnitt 5m).
 
@@ -2370,14 +2599,20 @@ bietet keinen Einzelzonen-Publish (Abschnitt 5m).
 | E167 | (B-M1-1) Fenster min(Beginn + 6 s, TW − 10 s), Abschnittsfrist für die Wiederholungen, sonst eine Runde | umgesetzt (B-M1-1) |
 | E168 | (B-M1-1) `serial_check.rounds` und `serial_check.elapsed_ms` (additiv) | umgesetzt (B-M1-1) |
 | B-M1-1 | Befund: Während BIND eine große Zone lädt, können Abfragen an unbeteiligte Zonen ausbleiben; AS2a-`zone_sync` kann dann nach E103 Zeile 3 mit `served_state_unknown` ablehnen (fail-closed, Teilverteilung) | behoben (E165–E168, vor AS6) |
-| E169–E178, E181 | (H3c) Synchronisationsmodell L1–L4 nach AS: L2, aktueller L3-Nachweis, letzte Beobachtung vs. positiver Nachweis, Ziel- und Zonenmatrix, P, `unverified` ohne `tracking`, `ZoneSyncEvaluator`, R11 + 2 Dateien, `ServerVerificationStore::readForZones`, `PublishJournalReader::aliveRuns` (H3a-Konzept und Nachreview, Abschnitt 5n) | **vorgesehen, nicht freigegeben** – endgültige Freigabe vor H3c einschließlich der Prüfauflage (Abschnitt 5n) |
-| E179 | (H3) Servernamen: belegter Name zum Zeitpunkt (Journal, Verifikation, Audit), sonst Server-ID mit ausdrücklich als aktuell gekennzeichnetem Namen; Snapshots (`zs1`) enthalten nur `server_id` | freigegeben (H3b); umgesetzt für Snapshots und Diffs (H3b), Journal-Namen ab H3c |
+| E169–E178, E181 | (H3c) Synchronisationsmodell L1–L4 nach AS: L2, aktueller L3-Nachweis, letzte Beobachtung vs. positiver Nachweis, Ziel- und Zonenmatrix, P, `unverified` ohne `tracking`, `ZoneSyncEvaluator`, R11 + 2 Dateien, `ServerVerificationStore::readForZone`, `SerialReferenceStore::syncRowsForZone`, `PublishJournalReader::aliveRuns` (Abschnitt 5o) | **als Grundlage bestätigt (06.12.2026)**; H3c1-Anteil umgesetzt (E177, E178, E181, Faktenleser aus E176, L2-Anzeige E169); Evaluator und Matrix (E170, E172–E176) mit H3c2, **nicht freigegeben** |
+| A1, A6, A7 | (H3c) Bedingte Sicherheitsannahmen mit den Ebenen Fakten F1–F4, Schlussfolgerungen S1–S3, Voraussetzungen V1–V4 (Abschnitt 5o) | bestätigt (06.12.2026) |
+| KR1–KR4 | (H3c) Auflösung eines Serial-Konflikts; T13c paarweise, T13d `pre_epoch_evidence`; `reject` kein Konflikt im Sinn von T13c; Vektoren SZ-A1a–g | bestätigt (06.12.2026); Auswertung mit H3c2 |
+| D1 | (H3c) Serial-`would_reject` ⇒ `unknown`/`serial_decision_conflict` bis KR1–KR4 | bestätigt; Umsetzung H3c2 |
+| D2 | (H3c) Nur gespeicherter Beobachtungszeitpunkt (E185), kein numerisches Alter, kein Schwellenhinweis ohne belegte Zeitbasis; Konstante bleibt | bestätigt; H3c1 gibt kein Alter aus |
+| D3 | (H3c) Publish-Ergebniskategorie je Versuch aus gespeichertem `outcome` in der Lesesicht, Filter und Anzeige gleich (`unknown` = NULL oder `abandoned`); Laufstatus J5 und `publish_runs.result` nur admin als eigene Felder | bestätigt, umgesetzt (H3c1, `PublishHistoryReadService`) |
+| B1–B4 | (H3c1-Freigabe) B1 AS5-Laufmarken und Epoche im Faktenvertrag, Admin-Referenz ersetzt keinen Nachweis; B2 T13a vor T13; B3 historische Konfliktreferenzen über den Journal-Bezug, keine unbegründete Auflösung; B4 Z5 vor Z4 | verbindlich; Fakten umgesetzt (H3c1), Auswertung B2/B4 mit H3c2 |
+| E179 | (H3) Servernamen: belegter Name zum Zeitpunkt (Journal, Verifikation, Audit), sonst Server-ID mit ausdrücklich als aktuell gekennzeichnetem Namen; Snapshots (`zs1`) enthalten nur `server_id` | freigegeben (H3b); umgesetzt für Snapshots und Diffs (H3b), Journal-Namen (historisch) und Akteure der Publish-Läufe (aktuell gekennzeichnet) mit H3c1 |
 | E180 | (H3) Explizite Lesesicht je Lesevorgang (`REPEATABLE READ`, `READ ONLY`, `WITH CONSISTENT SNAPSHOT`), unabhängig von der Sitzungsisolation; Lesestand `readAt`; keine Einbettung in offene Transaktionen | freigegeben, umgesetzt (H3b, `ReadSnapshot`) |
-| E182 | (H3) Ereignisliste: eine Zeile je Änderungsmenge bzw. Publish-Lauf; Drift, AutoPTR und DynDNS-Lauf als verknüpfte eigene Zeilen | freigegeben; Änderungsmengen umgesetzt (H3b), Publish-Läufe ab H3c |
+| E182 | (H3) Ereignisliste: eine Zeile je Änderungsmenge bzw. Publish-Lauf; Drift, AutoPTR und DynDNS-Lauf als verknüpfte eigene Zeilen | freigegeben; Änderungsmengen umgesetzt (H3b), Publish-Läufe umgesetzt (H3c1) |
 | E183 | (H3) Keyset-Vertrag: Ordnung (ts DESC, rank ASC, id DESC), Nachfolgerbedingung je Quelle, fixiertes `asOf`, versiegelter Cursor mit Fingerabdruck der Abfragesemantik, dokumentierte Grenze später Commits | freigegeben, umgesetzt (H3b, `HistoryCursor`, `HistoryEventReadService`) |
-| E184 | (H3) Serverseitige Filter (Zeitraum, Kategorie, Zone, Operation, Akteur, Kanal, Server, Publish-Ergebnis) mit rollenbezogener Anwendung; Seitengröße 50 (1–100) | freigegeben; umgesetzt für Änderungsmengen (H3b), Publish-Filter ab H3c |
+| E184 | (H3) Serverseitige Filter (Zeitraum, Kategorie, Zone, Operation, Akteur, Kanal, Server, Publish-Ergebnis) mit rollenbezogener Anwendung; Seitengröße 50 (1–100) | freigegeben; umgesetzt für Änderungsmengen (H3b) und Publish-Läufe (H3c1; Zone, Ergebnis und Server auf denselben Versuch) |
 | E185 | (H3) Zeitvertrag: gespeicherte Wanduhrzeit der Datenbank ohne Umrechnung und ohne Annahme der PHP-Zeitzone, gekennzeichnet; relative Zeiträume als Kalenderarithmetik; Hinweis zum Beobachtungsalter ab 2 × Monitoring-Intervall (R2, Verwendung ab H3c) | freigegeben, umgesetzt (H3b, `HistoryTime`) |
-| E186 | (H3) Rollenbezogene Ausgabe mit festen Feldern; keine globalen IDs für zoneadmins (Änderungsmengen, Läufe, Versuche) in HTML, URL, JSON, Verknüpfungen und Cursor; Verweise und Cursor sitzungs- und akteursgebunden versiegelt (libsodium `crypto_secretbox`, R1) mit fester Tokenlänge (`sodium_pad`); Audit-`seq` für zoneadmins nur über sichtbare Ereignisse; Revisionen über (Zone, Revisionsnummer) | freigegeben; umgesetzt für die History-Lesepfade (H3b), interne Fakten und `SyncViewPolicy` ab H3c |
+| E186 | (H3) Rollenbezogene Ausgabe mit festen Feldern; keine globalen IDs für zoneadmins (Änderungsmengen, Läufe, Versuche) in HTML, URL, JSON, Verknüpfungen und Cursor; Verweise und Cursor sitzungs- und akteursgebunden versiegelt (libsodium `crypto_secretbox`, R1) mit fester Tokenlänge (`sodium_pad`); Audit-`seq` für zoneadmins nur über sichtbare Ereignisse; Revisionen über (Zone, Revisionsnummer) | freigegeben; umgesetzt für die History-Lesepfade (H3b) und die Publish History (H3c1); interne Fakten verlassen den Core nicht, `SyncViewPolicy` mit H3c2 |
 
 **Weitere offene Implementierungsdetails:** genaue Tabellen-/Spaltennamen und Codes;
 Einbeziehung `system/control reload` in das Fencing; Aufteilung des
@@ -2387,6 +2622,7 @@ Generators für `render_hash`; Entfernung der ungenutzten Tabelle `deployments` 
 
 | Datum | Änderung |
 |---|---|
+| 06.12.2026 | H3c1 umgesetzt: Abschnitt 5o (bestätigte Grundlagen A1/A6/A7, Ziel- und Zonenmatrix mit T13c/T13d, KR, P-Vertrag, Vektoren SZ-A1a–g, D1–D3, Ergänzungen B1–B4; Publish History als Quelle Rang 1, Faktenleser, gekapselte Lesemethoden, Tests); Abschnitt 5n (Verweis), 0, 16, 17, 18 und Register (E169–E178/E181, A1/A6/A7, KR, D1–D3, B1–B4, E179, E182, E184, E186) nachgeführt; H3c2 nicht freigegeben |
 | 06.12.2026 | Review PR #114: B1 – Audit-`seq` für zoneadmins nur über sichtbare Ereignisse; B2 – feste Tokenlänge versiegelter Verweise und Cursor (`sodium_pad`); B3 – interner Quellenvertrag mit geprüfter Lesesicht derselben Verbindung; Tests HA22/HA23, RA07, RP13–RP19, HC-I07–HC-I12, Mutationsproben MH18–MH23 |
 | 06.12.2026 | H3b umgesetzt: Abschnitt 5n (History Read Services: Sichtbarkeit, versiegelte Referenzen, Lesesicht, Keyset, Filter, Zeitvertrag, Rückgabeverträge, Tests); Register E179, E180, E182–E186 (H3b-Anteil freigegeben), E169–E178 und E181 als vorgesehen und nicht freigegeben (H3c); Abschnitte 0, 16, 17 und 18 nachgeführt |
 | 04.12.2026 | Review PR #113: `AGENT_FENCING.md` Abschnitt 11 um Geltungsbereich und Voraussetzungen (E152 ab AS4b, E118 vor Agent-Updates, keine Fachänderungen und ausgesetztes Monitoring während Migration und Code-Update, kein Moduswechsel während laufender Veröffentlichungen), die Freigabebedingungen vor der Wiederaufnahme des Publish-Betriebs sowie Abbruch und Rückfall ergänzt; Abschnitt 11 (L3) auf den umgesetzten Stand gebracht; in 5m die Publish-Sperre und den Fencing-Lauf-ID-Abgleich präzisiert und die abschließenden Kennzahlen ergänzt; keine neuen Entscheidungen |

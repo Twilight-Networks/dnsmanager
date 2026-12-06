@@ -30,6 +30,7 @@ require_once __DIR__ . '/../ActorAccess.php';
 require_once __DIR__ . '/../ZoneAccess.php';
 require_once __DIR__ . '/HistoryEventSource.php';
 require_once __DIR__ . '/HistoryRefSealer.php';
+require_once __DIR__ . '/PublicationHistorySource.php';
 require_once __DIR__ . '/HistoryCursor.php';
 require_once __DIR__ . '/HistoryQuery.php';
 require_once __DIR__ . '/HistoryTime.php';
@@ -76,7 +77,8 @@ final class ZoneHistoryReadService implements HistoryEventSource
         private readonly ZoneAccess $zoneAccess,
         private readonly ActorAccess $actorAccess,
         private readonly HistoryRefSealer $sealer,
-        ?ReadSnapshot $snapshot = null
+        ?ReadSnapshot $snapshot = null,
+        private readonly ?PublicationHistorySource $publications = null
     ) {
         $this->snapshot = $snapshot ?? new ReadSnapshot($pdo);
     }
@@ -251,6 +253,8 @@ final class ZoneHistoryReadService implements HistoryEventSource
                 'changeSet' => $this->changeSetSummary($actor, $r),
                 'snapshot' => self::snapshotView($current, $names),
                 'diff' => self::diffView($diff, $names),
+                // H3c1: Veröffentlichungen dieser Revision (Quelle prüft die Berechtigung selbst, gleiche Lesesicht)
+                'publications' => $this->publications?->publicationsForRevision($actor, $zoneId, $revisionNo, $s) ?? [],
             ];
         });
     }
@@ -425,6 +429,7 @@ final class ZoneHistoryReadService implements HistoryEventSource
                 }
             }
 
+            $known = [];
             $visible = $this->changeSetVisibility($actor, 'cs.id', null, null, 'all');
             if ($visible !== null) {
                 $rows = $this->all(
@@ -443,6 +448,19 @@ final class ZoneHistoryReadService implements HistoryEventSource
                     };
                     $out['actors'][] = ['ref' => $this->sealer->seal(self::REF_ACTOR, $actor, ['t' => $type, 'i' => $id])]
                         + $this->actorView($actor, $r);
+                    $known[$type . '|' . ($id ?? '')] = true;
+                }
+            }
+            // H3c1: Operationen und Akteure sichtbarer Publish-Läufe (Quelle prüft die Berechtigung selbst, gleiche Lesesicht);
+            // ein Akteur, der bereits aus Änderungsmengen bekannt ist, bleibt mit seinem historischen Namen
+            if ($this->publications !== null) {
+                $out['operations'] = array_values(array_merge($out['operations'], $this->publications->operations($actor)));
+                foreach ($this->publications->filterActors($actor, $range, $s) as $pa) {
+                    if (isset($known[$pa['type'] . '|' . ($pa['id'] ?? '')])) {
+                        continue;
+                    }
+                    $known[$pa['type'] . '|' . ($pa['id'] ?? '')] = true;
+                    $out['actors'][] = ['ref' => $this->sealer->seal(self::REF_ACTOR, $actor, ['t' => $pa['type'], 'i' => $pa['id']])] + $pa['view'];
                 }
             }
             $s->phase('options');

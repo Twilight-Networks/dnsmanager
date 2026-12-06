@@ -262,6 +262,39 @@ final class SerialReferenceStore
         return $rows;
     }
 
+    /** Spalten der lesenden Synchronisationsfakten (H3c1, R4/E178): feste Liste, ohne Server-/Zonennamen, Evidenz, Änderungsmenge */
+    public const SYNC_COLUMNS = ['id', 'source', 'zone_id', 'server_id', 'run_key', 'attempt_id', 'order_certain', 'obs_state', 'reason',
+        'decision', 'code', 'file_state', 'served_state', 'file_serial', 'served_serial', 'file_hash', 'recorded_at'];
+
+    /**
+     * H3c1 (R4, E178; docs/ARCHITECTURE_HISTORY.md Abschnitt 5o): alle Zeilen der Paare (normalisierter Name der aktuellen
+     * Zone × Server) – auch ungeordnete Zeilen ohne Werte, Verlustmarken, offene intents, administrative Referenzen und Zeilen
+     * früherer Zonen-IDs desselben normalisierten Namens (nur als interne Fakten des Faktenlesers). Ohne epoch/run (dafür
+     * epoch() und runMarkers()). Nicht sperrend, mit der Berechtigung in derselben Anweisung: $access ist die Bedingung aus
+     * ZoneAccess::readableZoneCondition() auf die Spalte z.id der aktuellen Zone. Keine Auswertung (keine Ablösung, keine
+     * Aufhebung durch administrative Referenzen); Serial-Strategie und Ablöseregeln bleiben beim SerialReferenceReader.
+     *
+     * @param array{sql: string, params: array<int, int>} $access
+     * @return list<array<string, mixed>> geordnet nach id
+     */
+    public function syncRowsForZone(int $zoneId, array $access): array
+    {
+        $sql = $access['sql'] ?? null;
+        $params = $access['params'] ?? null;
+        if (!is_string($sql) || $sql === '' || !is_array($params) || array_filter($params, static fn ($p): bool => !is_int($p)) !== []) {
+            throw new InvalidArgumentException('Ungültige Berechtigungsbedingung');
+        }
+        $cols = implode(', ', array_map(static fn (string $c): string => "r.$c", self::SYNC_COLUMNS));
+        $stmt = $this->pdo->prepare("SELECT $cols FROM zones z JOIN zone_serial_references r"
+            . " ON r.zone_name = CONVERT(" . self::normSql('z.name') . ' USING ascii) COLLATE ascii_bin'
+            . " WHERE z.id = ? AND ($sql) ORDER BY r.id");
+        $stmt->execute(array_merge([$zoneId], array_values($params)));
+        $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+        $stmt->closeCursor();
+
+        return $rows;
+    }
+
     /** @return list<int> Server mit Referenzzeilen für einen normalisierten Namen (D5) */
     public function serverIdsForName(string $zoneName): array
     {

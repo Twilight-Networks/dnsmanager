@@ -233,6 +233,7 @@ T::eq([
     'web/inc/app/publish/FenceAdminService.php',
     'web/inc/app/publish/FenceContext.php',
     'web/inc/app/publish/PublishBackend.php',
+    'web/inc/app/publish/PublishHistoryReadService.php',     // H3c1 (E177): Publish History, nur lesend
     'web/inc/app/publish/PublishJournal.php',
     'web/inc/app/publish/PublishJournalReader.php',
     'web/inc/app/publish/PublishLedger.php',
@@ -241,6 +242,7 @@ T::eq([
     'web/inc/app/publish/SerialReferenceAdminService.php',   // AS5: Publish-Lock und Wasserstand (lesend)
     'web/inc/app/publish/SerialReferenceReader.php',         // AS5: Versuche und Zielzeilen (lesend, E78)
     'web/inc/app/publish/ServerVerificationStore.php',
+    'web/inc/app/publish/ZoneSyncReadService.php',           // H3c1 (E177): interner Faktenleser, nur lesend
     'web/inc/deploy/LegacyBindPublishBackend.php',
 ], $mentions, 'R11', 'Journal nur im Publish-Bereich und Backend; kein Fachservice, Adapter oder Skript kennt Journal oder Ledger (R-H9)');
 $ledger = (string)file_get_contents("$app/web/inc/app/publish/PublishLedger.php");
