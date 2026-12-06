@@ -71,4 +71,24 @@ final class ReadSnapshot
     {
         return $this->active;
     }
+
+    /** Gehört diese Lesesicht zur angegebenen Verbindung? */
+    public function usesConnection(PDO $pdo): bool
+    {
+        return $this->pdo === $pdo;
+    }
+
+    /**
+     * Interner Vertrag der Ereignisquellen (HistoryEventSource::fetchEvents, Review PR #114, B3): Eine Quelle liest nur
+     * innerhalb dieser aktiven Lesesicht und nur über dieselbe Verbindung. Zusätzlich muss die Datenbank für diese
+     * Verbindung eine offene Transaktion melden (keine Lesesicht ohne Transaktion, kein Lesen außerhalb).
+     *
+     * @throws LogicException ohne aktive Lesesicht, bei fremder Verbindung oder ohne offene Datenbanktransaktion
+     */
+    public function assertActiveOn(PDO $pdo): void
+    {
+        if (!$this->active || $this->pdo !== $pdo || (int)$pdo->query('SELECT @@in_transaction')->fetchColumn() !== 1) {
+            throw new LogicException('Ereignisquelle erfordert die aktive Lesesicht derselben Verbindung.');
+        }
+    }
 }

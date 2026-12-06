@@ -49,6 +49,39 @@ T::throws(InvalidArgumentException::class, fn () => $s1->open('history_change_se
 T::throws(InvalidArgumentException::class, fn () => new HistoryRefSealer('kurz'), 'RP11', 'Schlüssel falscher Länge abgewiesen');
 T::ok(!str_contains(print_r($s1, true), bin2hex($k1)) && !str_contains(print_r($s1, true), $k1), 'RP12', '__debugInfo verbirgt den Schlüssel');
 
+// B2 (Review PR #114): Tokenlänge unabhängig von Stellenzahl der IDs, Zweck, Zeitpunkt, Akteur und Rolle
+$ids = [1, 42, 12345, 99999999, 2147483647, 9000000000, PHP_INT_MAX];
+$lens = [];
+$round = true;
+foreach ($ids as $i) {
+    foreach ([$zone, $admin, new Actor(2147483647, 'x', 'zoneadmin', null)] as $a) {
+        $tok = $s1->seal('history_change_set', $a, ['i' => $i]);
+        $lens[strlen($tok)] = true;
+        $round = $round && $s1->open('history_change_set', $a, $tok) === ['i' => $i];
+        $c = new HistoryCursor('2026-12-06 10:00:00.' . str_pad((string)($i % 1000000), 6, '0'), $i % 2, $i);
+        $ct = $c->seal($s1, $a, hash('sha256', (string)$i));
+        $lens[strlen($ct)] = true;
+        $o = HistoryCursor::open($s1, $a, $ct, hash('sha256', (string)$i));
+        $round = $round && [$o->ts, $o->rank, $o->id] === [$c->ts, $c->rank, $c->id];
+        foreach ([['t' => 'system', 'i' => null], ['t' => 'user', 'i' => $i], ['t' => 'dyndns_account', 'i' => $i]] as $ad) {
+            $lens[strlen($s1->seal('history_actor', $a, $ad))] = true;
+        }
+        $lens[strlen($s1->seal('history_zone_revisions', $a, ['z' => $i, 'n' => $i]))] = true;
+    }
+}
+T::eq(1, count($lens), 'RP13', 'alle Token (Änderungsmenge, Cursor, Akteur, Revisionscursor) gleich lang für IDs mit 1–19 Stellen und alle Akteure (' . implode(', ', array_keys($lens)) . ')');
+T::ok($round, 'RP14', 'vollständige Rückgewinnung der Werte (IDs, Zeitpunkt, Rang) nach dem Auffüllen');
+T::throws(LogicException::class, fn () => $s1->seal('history_change_set', $zone, ['x' => str_repeat('a', 300)]), 'RP15', 'Klartext ab Blocklänge: Programmfehler statt längerem Token');
+$tk = $s1->seal('history_change_set', $zone, ['i' => 7]);
+$raw = base64_decode(strtr($tk, '-_', '+/') . str_repeat('=', (4 - strlen($tk) % 4) % 4), true);
+$ext = rtrim(strtr(base64_encode($raw . "\0"), '+/', '-_'), '=');
+$last = $tk;
+$last[strlen($last) - 2] = $last[strlen($last) - 2] === 'A' ? 'B' : 'A';
+T::ok(strlen($raw) === SODIUM_CRYPTO_SECRETBOX_NONCEBYTES + SODIUM_CRYPTO_SECRETBOX_MACBYTES + HistoryRefSealer::PLAIN_BLOCK, 'RP16', 'Token = Nonce + MAC + fester Block');
+T::throws(InvalidArgumentException::class, fn () => $s1->open('history_change_set', $zone, $ext), 'RP17', 'verlängerter Token abgewiesen');
+T::throws(InvalidArgumentException::class, fn () => $s1->open('history_change_set', $zone, $last), 'RP18', 'Manipulation im aufgefüllten Bereich abgewiesen');
+T::throws(InvalidArgumentException::class, fn () => $s2->open('history_change_set', $zone, $tk), 'RP19', 'Bindung an die Sitzung unverändert');
+
 /* ---------------------------------------------------------------- Q: Filter */
 T::section('Q Filter (HistoryQuery)');
 $q = new HistoryQuery();

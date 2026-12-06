@@ -1803,7 +1803,11 @@ und Rolle. Der Schlüssel (32 Byte) gehört zur Sitzung: Der Web-Adapter (H3d) e
 `HistoryRefSealer::generateKey()` je Sitzung und hält ihn nur dort. Revisionen werden über (Zone, Revisionsnummer)
 referenziert. Eine Referenz ersetzt nie die Berechtigung in der Abfrage. Voraussetzung: PHP-Erweiterung `sodium`
 (Bestandteil von PHP; auf ns1 mit PHP 8.5.4 vorhanden), ohne sie scheitert der Baustein (fail-closed). admin erhält
-zusätzlich die numerischen IDs (`changeSetId`, `correlationId`, `userId`).
+zusätzlich die numerischen IDs (`changeSetId`, `correlationId`, `userId`). **Feste Tokenlänge (Review PR #114, B2):** Der
+Klartext wird vor der Verschlüsselung mit `sodium_pad()` (ISO/IEC 7816-4) auf genau `HistoryRefSealer::PLAIN_BLOCK` =
+256 Byte aufgefüllt; jeder Verweis und jeder Cursor ist damit gleich lang (Nonce + MAC + 256 Byte, 395 Zeichen
+base64url), unabhängig von Stellenzahl der IDs, Zweck, Zeitpunkt, Akteur und Rolle. Ein längerer Klartext ist ein
+Programmfehler (`LogicException`); beim Öffnen werden Länge, MAC und Auffüllung geprüft.
 
 **Lesesicht (E180):** `SET TRANSACTION ISOLATION LEVEL REPEATABLE READ` (nur nächste Transaktion) und
 `START TRANSACTION READ ONLY, WITH CONSISTENT SNAPSHOT` je Lesevorgang, danach `COMMIT`. Alle Anweisungen eines Vorgangs
@@ -1811,6 +1815,12 @@ sehen denselben bestätigten Stand – auch unter einer READ-COMMITTED-Sitzung; 
 Nur nicht sperrende Lesevorgänge: keine Sperren, kein Warten auf Schreibtransaktionen, kein Fehler 1020. Eine bereits
 offene Transaktion (PDO oder `@@in_transaction`) ergibt `LogicException`. Bezugszeitpunkt ist `readAt` (`NOW(6)` in der
 Lesesicht). Die Berechtigung wird in derselben Lesesicht ausgewertet; ein Entzug wirkt ab dem nächsten Lesevorgang.
+**Interner Quellenvertrag (Review PR #114, B3):** `HistoryEventSource::fetchEvents()` ist eine interne Core-Schnittstelle
+(einziger Aufrufer `HistoryEventReadService`). Sie verlangt die aktive Lesesicht derselben Verbindung
+(`ReadSnapshot::assertActiveOn()`: Lesesicht aktiv, gleiche PDO-Verbindung, `@@in_transaction` = 1), sonst
+`LogicException`; die Quelle öffnet keine eigene Transaktion. `HistoryEventReadService` weist eine Lesesicht einer anderen
+Verbindung bereits im Konstruktor ab. Die Sortierschlüssel `ts`, `rank` und `id` der Quellen bleiben in der Komposition;
+ausgegeben werden nur die rollenbezogenen Zeilen und der versiegelte Cursor.
 
 **Ereignisliste und Keyset (E182–E184):** Eine Zeile je Änderungsmenge (Drift und AutoPTR als eigene, verknüpfte
 Änderungsmengen). Ordnung `(ts DESC, rank ASC, id DESC)` mit `rank` 0 = Änderungsmenge, 1 = Publish-Lauf (H3c).
@@ -1845,6 +1855,9 @@ Herabstufung, kein berechnetes Alter ohne belastbare Zeitbasis).
   `revisions` [{`zoneId`, `zoneName`, `revisionNo`, `kind`, `contentHash`, `isHead`, `zoneDeleted`, `diffSummary`}],
   `auditEvents` [{`seq`, `entityType`, `entityId`, `entityLabel`, `zoneId`, `action`}]; admin zusätzlich `changeSetId`,
   `correlationId`. Seite: `items`, `hasMore`, `nextCursor`, `asOf`, `range`, `readAt`, `limit`, `timeBasis`.
+- `seq` (Review PR #114, B1): admin erhält die gespeicherte Sequenznummer (über alle Ereignisse der Änderungsmenge
+  vergeben, `AuditRecorder`); andere Rollen eine Nummerierung 1..n ausschließlich der sichtbaren Ereignisse in
+  gespeicherter Reihenfolge – in Liste und Detail gleich. Position und Anzahl verdeckter Ereignisse sind nicht erkennbar.
 - `getChangeSet`: Zeile + je Revision `predecessorRevisionNo` und `diff`, Audit-Ereignisse mit `changes` (wie von
   `AuditPolicy` gespeichert), `dependencies` (beide Seiten sichtbar), `related`.
 - `getRevision`: Revision, `changeSet`, `snapshot` (Zonenfelder, Server mit `currentName`/`nameSource = current`,
@@ -1858,7 +1871,8 @@ Herabstufung, kein berechnetes Alter ohne belastbare Zeitbasis).
 **Tests (H3b):** `tests/history/h3b_pure_test.php` (Referenzen, Filter, Zeitvertrag, Keyset mit gleichen Zeitstempeln
 beider Ränge), `h3b_test.php` unter RR und RC (A Berechtigung und Abfluss, R Referenzen, L Geheimnisse und
 Ausgabeschlüssel, G Keyset, D Snapshot und Diff, C Lesekonsistenz mit deterministischen Interleavings und Sperrfreiheit),
-`h3b_static_test.php` (ST01–ST08) und `h3b_mutation_test.sh` (MH01–MH17); Einzelheiten `tests/history/README.md`.
+`h3b_static_test.php` (ST01–ST08) und `h3b_mutation_test.sh` (MH01–MH23; MH18–MH23 aus dem Review von PR #114);
+Einzelheiten `tests/history/README.md`.
 
 **Vorgesehen für H3c (nicht freigegeben):** Synchronisationsmodell nach dem H3a-Konzept und Nachreview (E169–E178,
 E181): L2, aktueller L3-Nachweis, Trennung letzte Beobachtung/positiver Nachweis, Zielmatrix T1–T16, Zonenmatrix Z0–Z12
@@ -2363,7 +2377,7 @@ bietet keinen Einzelzonen-Publish (Abschnitt 5m).
 | E183 | (H3) Keyset-Vertrag: Ordnung (ts DESC, rank ASC, id DESC), Nachfolgerbedingung je Quelle, fixiertes `asOf`, versiegelter Cursor mit Fingerabdruck der Abfragesemantik, dokumentierte Grenze später Commits | freigegeben, umgesetzt (H3b, `HistoryCursor`, `HistoryEventReadService`) |
 | E184 | (H3) Serverseitige Filter (Zeitraum, Kategorie, Zone, Operation, Akteur, Kanal, Server, Publish-Ergebnis) mit rollenbezogener Anwendung; Seitengröße 50 (1–100) | freigegeben; umgesetzt für Änderungsmengen (H3b), Publish-Filter ab H3c |
 | E185 | (H3) Zeitvertrag: gespeicherte Wanduhrzeit der Datenbank ohne Umrechnung und ohne Annahme der PHP-Zeitzone, gekennzeichnet; relative Zeiträume als Kalenderarithmetik; Hinweis zum Beobachtungsalter ab 2 × Monitoring-Intervall (R2, Verwendung ab H3c) | freigegeben, umgesetzt (H3b, `HistoryTime`) |
-| E186 | (H3) Rollenbezogene Ausgabe mit festen Feldern; keine globalen IDs für zoneadmins (Änderungsmengen, Läufe, Versuche) in HTML, URL, JSON, Verknüpfungen und Cursor; Verweise und Cursor sitzungs- und akteursgebunden versiegelt (libsodium `crypto_secretbox`, R1); Revisionen über (Zone, Revisionsnummer) | freigegeben; umgesetzt für die History-Lesepfade (H3b), interne Fakten und `SyncViewPolicy` ab H3c |
+| E186 | (H3) Rollenbezogene Ausgabe mit festen Feldern; keine globalen IDs für zoneadmins (Änderungsmengen, Läufe, Versuche) in HTML, URL, JSON, Verknüpfungen und Cursor; Verweise und Cursor sitzungs- und akteursgebunden versiegelt (libsodium `crypto_secretbox`, R1) mit fester Tokenlänge (`sodium_pad`); Audit-`seq` für zoneadmins nur über sichtbare Ereignisse; Revisionen über (Zone, Revisionsnummer) | freigegeben; umgesetzt für die History-Lesepfade (H3b), interne Fakten und `SyncViewPolicy` ab H3c |
 
 **Weitere offene Implementierungsdetails:** genaue Tabellen-/Spaltennamen und Codes;
 Einbeziehung `system/control reload` in das Fencing; Aufteilung des
@@ -2373,6 +2387,7 @@ Generators für `render_hash`; Entfernung der ungenutzten Tabelle `deployments` 
 
 | Datum | Änderung |
 |---|---|
+| 06.12.2026 | Review PR #114: B1 – Audit-`seq` für zoneadmins nur über sichtbare Ereignisse; B2 – feste Tokenlänge versiegelter Verweise und Cursor (`sodium_pad`); B3 – interner Quellenvertrag mit geprüfter Lesesicht derselben Verbindung; Tests HA22/HA23, RA07, RP13–RP19, HC-I07–HC-I12, Mutationsproben MH18–MH23 |
 | 06.12.2026 | H3b umgesetzt: Abschnitt 5n (History Read Services: Sichtbarkeit, versiegelte Referenzen, Lesesicht, Keyset, Filter, Zeitvertrag, Rückgabeverträge, Tests); Register E179, E180, E182–E186 (H3b-Anteil freigegeben), E169–E178 und E181 als vorgesehen und nicht freigegeben (H3c); Abschnitte 0, 16, 17 und 18 nachgeführt |
 | 04.12.2026 | Review PR #113: `AGENT_FENCING.md` Abschnitt 11 um Geltungsbereich und Voraussetzungen (E152 ab AS4b, E118 vor Agent-Updates, keine Fachänderungen und ausgesetztes Monitoring während Migration und Code-Update, kein Moduswechsel während laufender Veröffentlichungen), die Freigabebedingungen vor der Wiederaufnahme des Publish-Betriebs sowie Abbruch und Rückfall ergänzt; Abschnitt 11 (L3) auf den umgesetzten Stand gebracht; in 5m die Publish-Sperre und den Fencing-Lauf-ID-Abgleich präzisiert und die abschließenden Kennzahlen ergänzt; keine neuen Entscheidungen |
 | 04.12.2026 | AS7: Abschnitt 5m (betriebliche Einführung AS6 mit den Stufen S0–S9, AS5-Abnahmestufen 2–4 nach E141, funktionale Nachweise, Stabilitätsphasen, End-to-End-Konsistenz, Rückbau, Endzustand der Testinstallation, Betriebshinweise); Abschnitte 0, 5j, 11, 18 und Register E141 nachgeführt; Meilenstein AS abgeschlossen; keine neuen Entscheidungen |

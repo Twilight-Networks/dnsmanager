@@ -46,6 +46,9 @@ final class HistoryEventReadService
                 throw new InvalidArgumentException('Ungültige Ereignisquelle.');
             }
         }
+        if ($snapshot !== null && !$snapshot->usesConnection($pdo)) {
+            throw new InvalidArgumentException('Lesesicht gehört zu einer anderen Verbindung.');
+        }
         $this->snapshot = $snapshot ?? new ReadSnapshot($pdo);
     }
 

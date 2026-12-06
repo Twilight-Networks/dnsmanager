@@ -100,6 +100,10 @@ final class ZoneHistoryReadService implements HistoryEventSource
     public function fetchEvents(Actor $actor, HistoryQuery $query, array $range, ?array $actorFilter, ?HistoryCursor $after,
         int $max, ReadSnapshot $snapshot): array
     {
+        $snapshot->assertActiveOn($this->pdo);
+        if ($max < 1 || $max > HistoryQuery::MAX_LIMIT + 1) {
+            throw new InvalidArgumentException('Ungültige Anzahl.');
+        }
         if ($query->category === 'publish' || $query->publishResult !== null
             || ($query->operation !== null && !in_array($query->operation, $this->operations($actor), true))) {
             return [];
@@ -727,12 +731,17 @@ final class ZoneHistoryReadService implements HistoryEventSource
             $revOut[] = $rev;
         }
         $auditOut = [];
+        $visibleSeq = 0;
         foreach ($audits as $a) {
             if ($a['entity_type'] === 'zone') {
                 $zid = (int)$a['zone_id'];
                 $zones[$zid] ??= ['zoneId' => $zid, 'zoneName' => (string)$a['entity_label'], 'deleted' => $a['deleted_at'] !== null];
             }
-            $ev = ['seq' => (int)$a['seq'], 'entityType' => (string)$a['entity_type'], 'entityId' => (int)$a['entity_id'],
+            // seq wird über alle Ereignisse der Änderungsmenge vergeben (AuditRecorder): admin erhält den gespeicherten
+            // Wert; alle anderen Rollen eine Nummerierung ausschließlich der sichtbaren Ereignisse (1..n in gespeicherter
+            // Reihenfolge), damit weder Position noch Anzahl verdeckter Ereignisse erkennbar ist (E10).
+            $visibleSeq++;
+            $ev = ['seq' => $actor->isAdmin() ? (int)$a['seq'] : $visibleSeq, 'entityType' => (string)$a['entity_type'], 'entityId' => (int)$a['entity_id'],
                 'entityLabel' => (string)$a['entity_label'], 'zoneId' => $a['zone_id'] === null ? null : (int)$a['zone_id'],
                 'action' => (string)$a['action']];
             if ($detail) {

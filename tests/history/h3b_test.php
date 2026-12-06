@@ -228,6 +228,27 @@ if ($group('A')) {
     T::eq(['server.update'], array_values(array_unique(array_column($srvF, 'operation'))), 'HA20', 'Serverfilter (admin): nur Server-Audit-Ereignisse');
     $zf = $allEvents($evZ, $zoneadmin, new HistoryQuery('30d', zoneId: 1, category: 'audit'));
     T::ok($zf !== [] && array_diff(array_column($zf, 'operation'), ['zone.update', 'zone.create']) === [], 'HA21', 'Zone + Audit (zoneadmin): nur Zonen-Ereignisse');
+
+    // B1 (Review PR #114): gemischte Änderungsmenge, verdeckte Audit-Ereignisse (server, dyndns_account) VOR dem sichtbaren
+    // Zonen-Ereignis; vertragskonform nach den CHECKs von audit_events (seq 1..n lückenlos, zone_id je Typ)
+    $p->exec("INSERT INTO history_change_sets (operation, actor_type, actor_user_id, actor_label, channel)"
+        . " VALUES ('zone.update', 'user', 21, 'h2b_admin', 'web')");
+    $mixed = (int)$p->lastInsertId();
+    $p->exec("INSERT INTO audit_events (change_set_id, seq, entity_type, entity_id, entity_label, zone_id, action, changes) VALUES"
+        . " ($mixed, 1, 'server', 1, 'ns1.h2b.test', NULL, 'update', '{\"active\":{\"old\":true,\"new\":true}}'),"
+        . " ($mixed, 2, 'dyndns_account', 1, 'dyn', 1, 'update', '{\"hostname\":{\"old\":\"dyn\",\"new\":\"dyn\"}}'),"
+        . " ($mixed, 3, 'zone', 1, 'alpha.h2b.test', 1, 'update', '{\"description\":{\"old\":\"a\",\"new\":\"b\"}}')");
+    $mixedTs = HistoryTime::normalize((string)H2b::one($p, 'SELECT created_at FROM history_change_sets WHERE id = ?', [$mixed]));
+    $findMixed = static fn (array $items): ?array => array_values(array_filter($items, static fn (array $i): bool =>
+        ($i['changeSetId'] ?? null) === $mixed || (!isset($i['changeSetId']) && $i['occurredAt'] === $mixedTs
+        && $i['operation'] === 'zone.update' && $i['revisions'] === [])))[0] ?? null;
+    $mz = $findMixed($evZ->listEvents($zoneadmin, new HistoryQuery('30d', limit: 100))['items']);
+    $ma = $findMixed($evA->listEvents($admin, new HistoryQuery('30d', limit: 100))['items']);
+    $mzd = $mz === null ? null : $zhZ->getChangeSet($zoneadmin, $mz['ref']);
+    $zSeq = static fn (?array $r): array => $r === null ? [] : array_map(static fn (array $e): array => [$e['seq'], $e['entityType']], $r['auditEvents']);
+    T::ok($mz !== null && $zSeq($mz) === [[1, 'zone']] && $zSeq($mzd) === [[1, 'zone']] && $mz['categories'] === ['audit']
+        && !preg_match('/"seq":[23]\b/', json_encode([$mz, $mzd])), 'HA22', 'B1: verdeckte Audit-Ereignisse vor dem sichtbaren: zoneadmin erhält in Liste und Detail nur seq 1, weder Position noch Anzahl verdeckter Ereignisse');
+    T::eq([[1, 'server'], [2, 'dyndns_account'], [3, 'zone']], $zSeq($ma), 'HA23', 'B1: admin behält die gespeicherten Sequenznummern');
 }
 
 /* ================================================================ R Referenzen */
@@ -269,6 +290,29 @@ if ($group('R')) {
     T::throws(InvalidArgumentException::class, fn () => $evA->listEvents($zoneadmin, (new HistoryQuery('30d', limit: 1))->withAsOf($pa['asOf']), $pa['nextCursor']), 'RA05', 'Cursor des admin für zoneadmin (gleicher Schlüssel) abgewiesen');
     $rv = $zhZ->listZoneRevisions($zoneadmin, 1, null, 1);
     T::throws(InvalidArgumentException::class, fn () => $zhZ->listZoneRevisions($zoneadmin, 2, $rv['nextCursor'], 1), 'RA06', 'Revisions-Cursor einer anderen Zone abgewiesen');
+
+    // B2 (Review PR #114): Änderungsmenge mit zehnstelliger ID neben ein- bis zweistelligen; gleiche Länge aller Verweise
+    // und Cursor der zoneadmin-Ausgabe
+    $p->exec("INSERT INTO history_change_sets (id, operation, actor_type, actor_user_id, actor_label, channel)"
+        . " VALUES (9000000000, 'zone.update', 'user', 21, 'h2b_admin', 'web')");
+    $p->exec("INSERT INTO audit_events (change_set_id, seq, entity_type, entity_id, entity_label, zone_id, action, changes)"
+        . " VALUES (9000000000, 1, 'zone', 1, 'alpha.h2b.test', 1, 'update', '{\"description\":{\"old\":\"b\",\"new\":\"c\"}}')");
+    $itemsZ = $allEvents($evZ, $zoneadmin, $wide);
+    $refLens = array_unique(array_map(static fn (array $i): int => strlen($i['ref']), $itemsZ));
+    $curLens = [];
+    $cur = null;
+    $asOf = null;
+    do {
+        $pg = $evZ->listEvents($zoneadmin, $asOf === null ? new HistoryQuery('30d', limit: 1) : (new HistoryQuery('30d', limit: 1))->withAsOf($asOf), $cur);
+        $asOf = $pg['asOf'];
+        $cur = $pg['nextCursor'];
+        if ($cur !== null) {
+            $curLens[strlen($cur)] = true;
+        }
+    } while ($cur !== null);
+    $big = $zhZ->getChangeSet($zoneadmin, $itemsZ[0]['ref']);
+    T::ok(count($itemsZ) > 5 && count($refLens) === 1 && count($curLens) === 1 && reset($refLens) === array_key_first($curLens)
+        && $big !== null && $big['auditEvents'][0]['entityLabel'] === 'alpha.h2b.test', 'RA07', 'B2: Verweise und Cursor für IDs mit 1–10 Stellen gleich lang (' . reset($refLens) . ' Zeichen), Wert vollständig zurückgewonnen');
 }
 
 /* ================================================================ L Geheimnisse und Ausgabeschlüssel */
@@ -508,6 +552,31 @@ if ($group('C')) {
     $evA->listEvents($admin, $wide);
     T::ok((int)H2b::one($p, 'SELECT @@in_transaction') === 0 && (string)H2b::one($p, 'SELECT @@session.transaction_isolation') === $iso0
         && !H2b::hasOpenTrx($p), 'HC-I06', "nach dem Lesen keine offene Transaktion, Sitzungsisolation unverändert ($iso0)");
+
+    // B3 (Review PR #114): interner Quellenvertrag – Lesesicht aktiv und auf derselben Verbindung
+    $qq = new HistoryQuery('30d');
+    $rng = $qq->resolveRange((string)H2b::one($p, 'SELECT NOW(6)'));
+    $snapP = new ReadSnapshot($p);
+    T::throws(LogicException::class, fn () => $zhA->fetchEvents($admin, $qq, $rng, null, null, 10, $snapP), 'HC-I07', 'fetchEvents ohne aktive Lesesicht abgewiesen');
+    $snapO = new ReadSnapshot($other);
+    $thrown = null;
+    $snapO->run(function (ReadSnapshot $s) use ($zhA, $admin, $qq, $rng, &$thrown): void {
+        try {
+            $zhA->fetchEvents($admin, $qq, $rng, null, null, 10, $s);
+        } catch (LogicException $e) {
+            $thrown = $e;
+        }
+    });
+    T::ok($thrown instanceof LogicException && (int)H2b::one($p, 'SELECT @@in_transaction') === 0, 'HC-I08', 'aktive Lesesicht einer anderen Verbindung abgewiesen, keine Transaktion auf der Quellverbindung geöffnet');
+    $p->exec('START TRANSACTION');
+    $snapFake = new ReadSnapshot($p);
+    T::throws(LogicException::class, fn () => $zhA->fetchEvents($admin, $qq, $rng, null, null, 10, $snapFake), 'HC-I09', 'offene Transaktion ohne Lesesicht genügt nicht');
+    $p->exec('ROLLBACK');
+    $sealX = new HistoryRefSealer($KEY_A);
+    $zhOther = new ZoneHistoryReadService($other, new ZoneAccess($other), new ActorAccess($other), $sealX);
+    T::throws(LogicException::class, fn () => (new HistoryEventReadService($p, $sealX, $zhA, [$zhOther]))->listEvents($admin, $qq), 'HC-I10', 'Quelle auf anderer Verbindung als die komponierende Lesesicht abgewiesen');
+    T::throws(InvalidArgumentException::class, fn () => new HistoryEventReadService($p, $sealX, $zhA, [$zhA], new ReadSnapshot($other)), 'HC-I11', 'Lesesicht einer anderen Verbindung im Konstruktor abgewiesen');
+    T::ok((int)H2b::one($p, 'SELECT @@in_transaction') === 0 && (int)H2b::one($other, 'SELECT @@in_transaction') === 0, 'HC-I12', 'nach den Negativfällen keine offene Transaktion auf beiden Verbindungen');
 }
 
 T::finish('h3b ' . H2b::$iso);

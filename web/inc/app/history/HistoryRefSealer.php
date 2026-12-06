@@ -13,6 +13,11 @@
  *   ausschließlich in der Sitzung. Eine Referenz einer anderen Sitzung lässt sich nicht öffnen.
  * - Der Klartext enthält Zweck, Benutzer-ID und Rolle des Akteurs; beim Öffnen müssen alle drei übereinstimmen.
  *
+ * Längenkonstanz (Review PR #114, B2): Der Klartext enthält IDs variabler Stellenzahl. Er wird vor der Verschlüsselung
+ * mit sodium_pad() (ISO/IEC 7816-4) auf genau PLAIN_BLOCK Byte aufgefüllt; jeder Token hat damit unabhängig von Zweck,
+ * IDs, Zeitpunkt oder Akteur dieselbe Länge. Ein Klartext ab PLAIN_BLOCK Byte ist ein Programmfehler (LogicException),
+ * nie ein längerer Token.
+ *
  * Eine Referenz ist nie eine Berechtigung: Jede Abfrage prüft die Berechtigung weiterhin in derselben SQL-Anweisung.
  * Fehler beim Öffnen (Manipulation, fremde Sitzung, fremder Akteur, falscher Zweck) ergeben einheitlich
  * InvalidArgumentException ohne Angabe des Grundes.
@@ -23,6 +28,9 @@ require_once __DIR__ . '/../Actor.php';
 final class HistoryRefSealer
 {
     private const MAX_TOKEN_LENGTH = 1024;
+
+    /** Feste Klartextlänge nach dem Auffüllen (Byte); jeder Token: Nonce + MAC + PLAIN_BLOCK */
+    public const PLAIN_BLOCK = 256;
 
     private string $key;
 
@@ -58,12 +66,18 @@ final class HistoryRefSealer
 
     /**
      * @param array<string, int|string|null> $data
+     *
+     * @throws LogicException wenn der Klartext die feste Blocklänge erreicht
      */
     public function seal(string $purpose, Actor $actor, array $data): string
     {
         $plain = json_encode(['p' => $purpose, 'u' => $actor->userId, 'r' => $actor->role, 'd' => $data], JSON_THROW_ON_ERROR);
+        if (strlen($plain) >= self::PLAIN_BLOCK) {
+            throw new LogicException('Referenzinhalt zu lang für die feste Tokenlänge.');
+        }
+        $padded = sodium_pad($plain, self::PLAIN_BLOCK);
         $nonce = random_bytes(SODIUM_CRYPTO_SECRETBOX_NONCEBYTES);
-        $box = sodium_crypto_secretbox($plain, $nonce, $this->key);
+        $box = sodium_crypto_secretbox($padded, $nonce, $this->key);
 
         return rtrim(strtr(base64_encode($nonce . $box), '+/', '-_'), '=');
     }
@@ -80,16 +94,17 @@ final class HistoryRefSealer
             throw $invalid;
         }
         $raw = base64_decode(strtr($token, '-_', '+/'), true);
-        if ($raw === false || strlen($raw) < SODIUM_CRYPTO_SECRETBOX_NONCEBYTES + SODIUM_CRYPTO_SECRETBOX_MACBYTES) {
+        if ($raw === false || strlen($raw) !== SODIUM_CRYPTO_SECRETBOX_NONCEBYTES + SODIUM_CRYPTO_SECRETBOX_MACBYTES + self::PLAIN_BLOCK) {
             throw $invalid;
         }
         try {
-            $plain = sodium_crypto_secretbox_open(substr($raw, SODIUM_CRYPTO_SECRETBOX_NONCEBYTES),
+            $padded = sodium_crypto_secretbox_open(substr($raw, SODIUM_CRYPTO_SECRETBOX_NONCEBYTES),
                 substr($raw, 0, SODIUM_CRYPTO_SECRETBOX_NONCEBYTES), $this->key);
+            if ($padded === false || strlen($padded) !== self::PLAIN_BLOCK) {
+                throw $invalid;
+            }
+            $plain = sodium_unpad($padded, self::PLAIN_BLOCK);
         } catch (SodiumException) {
-            throw $invalid;
-        }
-        if ($plain === false) {
             throw $invalid;
         }
         $v = json_decode($plain, true);

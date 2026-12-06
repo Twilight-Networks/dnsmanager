@@ -30,9 +30,14 @@ mutate() {
         pure) out="$(php "$m/tests/history/h3b_pure_test.php" "$m" 2>&1)"; rc=$? ;;
         static) out="$(php "$m/tests/history/h3b_static_test.php" "$m" 2>&1)"; rc=$? ;;
         db:*) out="$(H3B_ONLY="${suite#db:}" php "$m/tests/history/h3b_test.php" "$m" RR 2>&1)"; rc=$? ;;
+        dbrc:*) out="$(H3B_ONLY="${suite#dbrc:}" php "$m/tests/history/h3b_test.php" "$m" RC 2>&1)"; rc=$? ;;
     esac
     if [ "$rc" -ne 0 ]; then
-        echo "  ok   $id erkannt: $desc ($(echo "$out" | grep -oE 'FAIL [A-Z0-9.-]+' | head -3 | tr '\n' ' ' | sed 's/ $//'))"
+        local why
+        why="$(echo "$out" | grep -oE 'FAIL [A-Z0-9.-]+' | head -3 | tr '\n' ' ' | sed 's/ $//')"
+        # ohne FAIL-Zeile: Abbruch der Suite durch eine Ausnahme (z. B. Schutzprüfung) – Ursache ausweisen
+        [ -n "$why" ] || why="Abbruch: $(echo "$out" | grep -oE 'Uncaught [A-Za-z]+(Exception|Error): [^ ]+( [^ ]+){0,8}' | head -1)"
+        echo "  ok   $id erkannt: $desc ($why)"
     else
         echo "  FAIL $id NICHT erkannt: $desc"; RC=1
     fi
@@ -83,6 +88,21 @@ mutate MH16 "$S" "            if (\$actor->isAdmin()) {
                     \$p = [];" db:A 'Audit-Sichtbarkeit wie admin für alle Rollen'
 mutate MH17 "$S" "            'labelSource' => \$type === 'user' && \$r['actor_label'] !== null ? 'historical' : null," "            'labelSource' => \$type === 'user' && \$r['actor_label'] !== null ? 'historical' : null, 'username' => \$r['actor_label'] ?? null, 'dyn' => \$r['actor_dyndns_account_id'] ?? null," db:L \
     'zusätzliche, nicht freigegebene Ausgabeschlüssel'
+
+# Review PR #114
+mutate MH18 "$S" "'seq' => \$actor->isAdmin() ? (int)\$a['seq'] : \$visibleSeq" "'seq' => (int)\$a['seq']" db:A \
+    'B1: gespeicherte Audit-Sequenznummer für zoneadmin'
+mutate MH19 web/inc/app/history/HistoryRefSealer.php "\$padded = sodium_pad(\$plain, self::PLAIN_BLOCK);" "\$padded = \$plain;" pure \
+    'B2: Token ohne feste Länge'
+mutate MH20 "$S" "        \$snapshot->assertActiveOn(\$this->pdo);
+" "" db:C 'B3: Quelle liest ohne geprüfte Lesesicht'
+mutate MH21 web/inc/app/history/HistoryEventReadService.php "if (\$snapshot !== null && !\$snapshot->usesConnection(\$pdo)) {" "if (false) {" db:C \
+    'B3: Lesesicht einer fremden Verbindung angenommen'
+# Lesesicht ohne die B3-Schutzprüfung zu berühren: Bestandteile einzeln entfernt
+mutate MH22 web/inc/app/history/ReadSnapshot.php "'START TRANSACTION READ ONLY, WITH CONSISTENT SNAPSHOT'" "'START TRANSACTION READ ONLY'" db:C \
+    'Lesesicht erst mit der ersten Anweisung (ohne WITH CONSISTENT SNAPSHOT)'
+mutate MH23 web/inc/app/history/ReadSnapshot.php "\$this->pdo->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');" "" dbrc:C \
+    'Lesesicht übernimmt READ COMMITTED der Sitzung (Lesesicht je Anweisung)'
 
 echo "ERGEBNIS h3b_mutation: $([ $RC = 0 ] && echo 'alle Mutationen erkannt' || echo 'FEHLER')"
 exit $RC

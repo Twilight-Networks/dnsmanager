@@ -3,9 +3,16 @@
  * Datei: inc/app/history/HistoryEventSource.php
  * Zweck: Quelle der gemeinsamen Ereignisliste (H3b: Änderungsmengen; ab H3c: Publish-Läufe).
  *
+ * INTERNE Schnittstelle des Core (kein Web- oder MCP-Vertrag): Aufrufer ist ausschließlich HistoryEventReadService.
+ *
  * Eine Quelle liefert innerhalb der vom HistoryEventReadService geöffneten Lesesicht höchstens $max Zeilen in der Ordnung
  * (ts DESC, id DESC), jeweils nach der Cursor-Position (HistoryCursor::successorCondition mit ihrem Rang), gefiltert und
  * mit der Berechtigung in derselben Anweisung. Jede Zeile enthält den Sortierschlüssel und die rollenbezogene Ausgabe.
+ *
+ * Vorbedingung (Review PR #114, B3): Die übergebene Lesesicht ist aktiv und gehört zu derselben Verbindung wie die Quelle
+ * (ReadSnapshot::assertActiveOn); sonst LogicException. Die Quelle öffnet keine eigene Transaktion.
+ * Die Sortierschlüssel ts, rank und id (numerische globale ID) bleiben innerhalb der Komposition: HistoryEventReadService
+ * gibt nur 'item' aus und bildet den Cursor ausschließlich versiegelt.
  */
 
 require_once __DIR__ . '/../Actor.php';
