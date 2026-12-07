@@ -173,7 +173,7 @@ if ($group('PA')) {
 
     // PA02 exakte Schlüssel
     $rowZ = ['type', 'ref', 'occurredAt', 'operation', 'channel', 'categories', 'actor', 'zones', 'counts'];
-    $rowA = array_merge($rowZ, ['runId', 'correlationId', 'status', 'result', 'fullRebuild', 'cleanup']);
+    $rowA = array_merge($rowZ, ['runId', 'correlationId', 'status', 'result', 'fullRebuild', 'requestedZoneId', 'cleanup']);
     T::ok(array_keys($itemsZ[0]) === $rowZ && array_keys($itemsA[0]) === $rowA
         && array_keys($z3['zones'][0]) === ['zoneId', 'zoneName', 'revisionNo', 'result']
         && array_keys($byRun[$R[3]]['zones'][0]) === ['zoneId', 'zoneName', 'revisionNo', 'result', 'attemptId', 'revisionBasis', 'zoneDeleted', 'targetCount']
@@ -185,7 +185,7 @@ if ($group('PA')) {
     T::ok($detZ !== null && array_keys($detZ) === array_merge($rowZ, ['attempts', 'timeBasis']) && count($detZ['attempts']) === 1
         && array_keys($detZ['attempts'][0]) === ['zoneId', 'zoneName', 'revisionNo', 'result', 'targets']
         && array_keys($tZ) === ['serverId', 'serverName', 'serverNameSource', 'state', 'reason']
-        && array_keys($detA) === array_merge($rowA, ['attempts', 'requestedZoneId', 'historyWatermark', 'finishedAt', 'storedStatus', 'timeBasis'])
+        && array_keys($detA) === array_merge($rowA, ['attempts', 'historyWatermark', 'finishedAt', 'storedStatus', 'timeBasis'])
         && count($detA['attempts']) === 2, 'PA02b', 'Detail: zoneadmin nur sichtbarer Versuch mit Zustand und öffentlichem Grund; admin vollständig');
     $outZ = ['list' => $allEvents($Z['ev'], $zoneadmin, $wide), 'det' => [], 'opt' => $Z['zh']->listFilterOptions($zoneadmin, $wide)];
     foreach ($itemsZ as $i) {
@@ -297,6 +297,59 @@ if ($group('PA')) {
     T::ok($f(['result' => 'unknown'], $admin, $A) === [$R[5]] && !in_array($R[5], $f(['result' => 'published'], $admin, $A), true)
         && PublishHistoryReadService::resultCategory(null) === 'unknown' && PublishHistoryReadService::resultCategory('abandoned') === 'unknown'
         && PublishHistoryReadService::resultCategory('partial') === 'partial', 'PA12', 'D3: unknown = NULL oder abandoned; Filter und Anzeige gleich');
+
+    // PA13–PA19 (R5, Freigabe 07.12.2026): Zonen-Läufe ohne registrierten Versuch über requested_zone_id (nur admin, nur
+    // reiner Zonenfilter). Die Läufe entstehen über den echten Ledger (J1 und Abschluss vor J2, wie ein Generierungsfehler).
+    $runWithout = static function (int $zone) use ($p): int {
+        $pl = H2b::pdo();
+        $pl->query("SELECT GET_LOCK('" . PublishLedger::MAIN_LOCK . "', 0)")->fetchColumn();
+        $ledger = new PublishLedger($pl);
+        $run = $ledger->registerRun('zone', $zone, false, HistoryContext::system('publish.zone', 'system'));
+        $ledger->finishRun($run, 'generation_failed');
+        $ledger->releaseRunLock($run);
+        $pl->query("SELECT RELEASE_LOCK('" . PublishLedger::MAIN_LOCK . "')")->fetchColumn();
+        return $run->id;
+    };
+    $R7 = $runWithout(2);
+    $R8 = $runWithout(1);
+    $noAttempts = (int)H2b::one($p, 'SELECT COUNT(*) FROM zone_publish_attempts WHERE run_id IN (?, ?)', [$R7, $R8]);
+    $allA = $allEvents($A['ev'], $admin, $pubQ());
+    $r7 = array_values(array_filter($allA, static fn (array $i): bool => $i['runId'] === $R7))[0] ?? [];
+    T::eq(['attempts' => 0, 'zones' => [], 'counts' => ['published' => 0, 'partial' => 0, 'failed' => 0, 'unknown' => 0], 'requestedZoneId' => 2,
+        'keys' => $rowA, 'r1' => 2, 'r3' => null, 'status' => 'finished', 'result' => 'generation_failed'],
+        ['attempts' => $noAttempts, 'zones' => $r7['zones'] ?? 'fehlt', 'counts' => $r7['counts'] ?? 'fehlt', 'requestedZoneId' => $r7['requestedZoneId'] ?? 'fehlt',
+        'keys' => array_keys($r7), 'r1' => $byRun[$R[1]]['requestedZoneId'] ?? 'fehlt', 'r3' => array_key_exists('requestedZoneId', $byRun[$R[3]]) ? $byRun[$R[3]]['requestedZoneId'] : 'fehlt',
+        'status' => $r7['status'] ?? '', 'result' => $r7['result'] ?? ''], 'PA13',
+        'R5: Lauf ohne Versuch in der Admin-Liste mit requestedZoneId, leeren zones und Zählern 0; requestedZoneId auch für Läufe mit Versuchen');
+    T::eq(['z2' => [$R7, $R[3], $R[1]], 'z1' => [$R8, $R[4], $R[3], $R[2]], 'z6' => [$R[5]], 'z4' => []],
+        ['z2' => $f(['zone' => '2'], $admin, $A), 'z1' => $f(['zone' => '1'], $admin, $A), 'z6' => $f(['zone' => '6'], $admin, $A),
+        'z4' => $f(['zone' => '4'], $admin, $A)], 'PA14', 'R5: admin-Zonenfilter trifft Läufe ohne Versuch der passenden Zone, nicht anderer Zonen');
+    T::eq(['result' => [$R[3]], 'resultPub' => [$R[1]], 'server' => [$R[3], $R[1]], 'serverResult' => [$R[3]]],
+        ['result' => $f(['zone' => '2', 'result' => $betaCat], $admin, $A), 'resultPub' => $f(['zone' => '2', 'result' => 'published'], $admin, $A),
+        'server' => $f(['zone' => '2', 'server' => '1'], $admin, $A), 'serverResult' => $f(['zone' => '2', 'server' => '1', 'result' => $betaCat], $admin, $A)],
+        'PA15', 'R5: mit Ergebnis- oder Zielserverfilter nur registrierte Versuche (Lauf ohne Versuch nie Treffer)');
+    T::eq(['opZone' => [$R7, $R[1]], 'opAll' => [$R[3]], 'channelApi' => [], 'channelSystem' => [$R7, $R[1]], 'unknown' => []],
+        ['opZone' => $f(['zone' => '2', 'operation' => 'publish.zone'], $admin, $A), 'opAll' => $f(['zone' => '2', 'operation' => 'publish.all'], $admin, $A),
+        'channelApi' => $f(['zone' => '2', 'channel' => 'api'], $admin, $A), 'channelSystem' => $f(['zone' => '2', 'channel' => 'system'], $admin, $A),
+        'unknown' => $f(['zone' => '2', 'result' => 'unknown'], $admin, $A)], 'PA16',
+        'R5: Operation, Kanal und Ergebnis „Offen / Unbekannt“ unverändert (Lauf ohne Versuch hat keine Ergebniskategorie)');
+    // Pfad nur für Läufe OHNE Versuch: ein Zonen-Lauf mit Versuchen trifft nie über requested_zone_id
+    $p->prepare('UPDATE publish_runs SET requested_zone_id = 4 WHERE id = ?')->execute([$R[2]]);
+    $viaRequested = $f(['zone' => '4'], $admin, $A);
+    $p->prepare('UPDATE publish_runs SET requested_zone_id = 1 WHERE id = ?')->execute([$R[2]]);
+    $paged = true;
+    for ($l = 1; $l <= 3; $l++) {
+        $paged = $paged && $runIdsOf($allEvents($A['ev'], $admin, HistoryQuery::fromInput(['range' => '30d', 'category' => 'publish', 'zone' => '2'], $l)))
+            === [$R7, $R[3], $R[1]];
+    }
+    T::ok($viaRequested === [] && $paged, 'PA17', 'R5: Lauf mit Versuchen trifft nicht über requested_zone_id; Keyset mit Seitengrößen 1–3 vollständig und ohne Duplikate');
+    $zl = $at($allEvents($Z['ev'], $zoneadmin, $pubQ(['zone' => '1'])));
+    $zAll = $at($allEvents($Z['ev'], $zoneadmin, $pubQ()));
+    $r8at = (array_values(array_filter($allA, static fn (array $i): bool => $i['runId'] === $R8))[0] ?? [])['occurredAt'] ?? 'fehlt';
+    T::ok($zl === $expZ && !in_array($r8at, $zAll, true) && $fz(['zone' => '2']) === [], 'PA18', 'R5: keine zusätzliche Sichtbarkeit für zoneadmins (Lauf ohne Versuch der eigenen Zone unsichtbar)');
+    $fake = new Actor(22, 'h2b_zoneadmin', 'admin', '192.0.2.99');
+    T::ok($allEvents($A['ev'], H2b::inactive(), $pubQ(['zone' => '2'])) === [] && $allEvents($A['ev'], $fake, $pubQ(['zone' => '1'])) === []
+        && $allEvents($Z['ev'], $fake, $pubQ(['zone' => '2'])) === [], 'PA19', 'R5: deaktiviertes Admin-Konto und abweichende DB-Rolle finden keine Läufe ohne Versuch');
 }
 
 /* ================================================================ PE gemeinsame Ereignisliste */

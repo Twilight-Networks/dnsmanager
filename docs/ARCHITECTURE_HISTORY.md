@@ -2069,13 +2069,19 @@ ohne Serial-Gleichheit, B2) und Z5 vor Z4 (leere Zielmenge ohne Versuch, B4).
   sichtbaren Versuch (`ZoneAccess::readableZoneCondition()` auf `zone_id` des Versuchs, zusätzlich „Zone nicht
   gelöscht“). Ausgegeben werden nur sichtbare Versuche; Zähler (`counts` je D3-Kategorie) nur über sie.
 - Kombinierte Filter: Zone, Ergebnis (D3) und Zielserver gelten für denselben sichtbaren Versuch (und dessen Zielzeile);
-  ein Lauf trifft nur, wenn ein einzelner Versuch alle Kriterien erfüllt. Weitere Filter: Zeitraum (`started_at`),
+  ein Lauf trifft nur, wenn ein einzelner Versuch alle Kriterien erfüllt. **R5 (E184):** Nur für admin (aktive
+  DB-Rolle admin in derselben Anweisung) trifft beim reinen Zonenfilter – ohne Ergebnis- und Zielserverfilter –
+  zusätzlich ein Zonen-Lauf **ohne registrierten Versuch** über `requested_zone_id` (z. B. vor J2 gescheitert). Läufe mit
+  Versuchen treffen ausschließlich über ihre Versuche; Ergebnis- und Serverfilter bleiben an registrierte, autorisierte
+  Versuche gebunden; zoneadmins erhalten keine zusätzliche Sichtbarkeit. Ein solcher Lauf erscheint mit `zones = []`,
+  allen `counts` = 0 und ohne Ergebniskategorie; es werden keine Versuche, Revisionsbezüge oder Ziele erzeugt. Weitere
+  Filter: Zeitraum (`started_at`),
   Operation, Kanal, Akteur, Kategorie (`all`/`publish`). Nachfolger nach `successorCondition(1, pr.started_at, pr.id)`.
 - Operation (nicht gespeichert, abgeleitet): `kind = all` ⇒ `publish.all`; `kind = zone` mit DynDNS-Akteur ⇒
   `publish.dyndns`; sonst `publish.zone`. Die Verknüpfung DynDNS-Änderung ↔ Lauf ist die Korrelation (nur admin).
 - Laufzeile zoneadmin: `type`, `ref`, `occurredAt`, `operation`, `channel`, `categories`, `actor`, `zones`
   [{`zoneId`, `zoneName`, `revisionNo`, `result`}], `counts`. admin zusätzlich `runId`, `correlationId`, `status` (J5),
-  `result`, `fullRebuild`, `cleanup`; in `zones` zusätzlich `attemptId`, `revisionBasis`, `zoneDeleted`, `targetCount`.
+  `result`, `fullRebuild`, `requestedZoneId` (R5; `null` bei Publish All), `cleanup`; in `zones` zusätzlich `attemptId`, `revisionBasis`, `zoneDeleted`, `targetCount`.
   Akteur: aktueller Benutzername mit `labelSource = current` (Publish-Läufe speichern keinen Namen, E179), DynDNS nur
   Konto-ID, Benutzer-ID nur admin.
 - Detail (`getPublishRun`): zoneadmin je sichtbarem Versuch Ziele mit `serverId`, `serverName` (historisch), `state`
@@ -2117,7 +2123,9 @@ gilt als nicht lebendig, konservativ `unknown`); die Ableitung ist eine Lese-Sic
   mit `journalRef` = `missing` | `ambiguous` | `contradicting`. Keine Konfliktauflösung (H3c2).
 - **R4 – Laufmarken ohne Epoche:** `runMarkers` enthält alle AS5-Laufmarken unabhängig von der Epoche; eine fehlende
   Epoche wird nicht mit fehlenden Laufmarken gleichgesetzt (`as5Marker` bleibt, Lage `none`).
-- **R5 – Admin-Zonenfilter ohne Versuch:** bewertet, nicht umgesetzt (offene Entscheidung, siehe unten).
+- **R5 – Admin-Zonenfilter ohne Versuch:** freigegeben am 07.12.2026 und umgesetzt (Vertrag oben unter „Kombinierte
+  Filter“, E184). Begründung: Administratoren müssen auch zonenbezogene Publish-Läufe finden, die vor der Registrierung
+  eines Versuchs gescheitert sind. D3, E180, E183 und E186 unverändert.
 - **R6 – Beobachtung in `INNODB_TRX`:** Ursache bestimmt. Die Informationstabellen `INNODB_TRX`, `INNODB_LOCKS` und
   `INNODB_LOCK_WAITS` werden aus einem gemeinsamen Zwischenspeicher gelesen, der nur aufgefrischt wird, wenn er älter als
   0,1 s ist. Fragt eine andere Verbindung eine dieser Tabellen ab, während eine Read-only-Lesesicht offen ist, enthält der
@@ -2127,16 +2135,9 @@ gilt als nicht lebendig, konservativ `unknown`); die Ableitung ist eine Lese-Sic
   Length fällt auf 0). Kein Fehler der Anwendung; als Messeffekt der Informationstabellen reproduziert (Test SC06,
   anwendungsunabhängig). SC01/SC05 prüfen wieder streng über `INNODB_TRX` (selbst und fremd), mit mehr als 0,1 s Abstand.
 
-**Offene Entscheidung R5 (nicht umgesetzt):** Ein Zonen-Publish-Lauf ohne registrierten Versuch (Generierungsfehler,
-Abbruch vor J2) trägt `requested_zone_id`. Technisch möglich: Für **admin** und **nur** beim reinen Zonenfilter (ohne
-Ergebnis- und Serverfilter) trifft ein Lauf auch über `pr.kind = 'zone' AND pr.requested_zone_id = ?`
-(`EXISTS`-Bedingung auf Versuche ODER angefragte Zone); Ergebnis- und Serverfilter bleiben an registrierte Versuche
-gebunden; zoneadmins unverändert (Sichtbarkeit nur über sichtbare Versuche). Folgen: Die Laufzeile hätte leere `zones`;
-für admin sollte dann `requestedZoneId` in der Zeile erscheinen (bisher nur im Detail); gelöschte Zonen bleiben über die
-ID filterbar. Freigabe erforderlich (Vertragsänderung der Filtersemantik E184).
 
 **Tests (H3c1):** `tests/history/h3c1_test.php` unter RR und RC mit Daten aus dem echten `PublishService` und dem
-Ersatz-Agenten (legacy/observe): PA Berechtigung und Informationsabfluss (Liste, Detail, Revisionen, Filteroptionen,
+Ersatz-Agenten (legacy/observe): PA Berechtigung und Informationsabfluss (PA13–PA19: R5 Läufe ohne Versuch; Liste, Detail, Revisionen, Filteroptionen,
 kombinierte Filter, DynDNS, Fehlertexte, gelöschte Zone, Entzug, Referenzen, D3), PE gemeinsame Ereignisliste
 (Seitengrößen, Ties beider Ränge mit überlappenden IDs, Kategorien, laufender Lauf nach J5), SF Fakten (Berechtigung der
 Lesemethoden, Drift, M_t, ungeordnete Beobachtung ohne Werte, Verlust trotz Admin-Referenz, Cleanup, Reaktivierung,
@@ -2144,7 +2145,7 @@ B1 Epoche/Laufmarken/Rückfall, B2 Treffer, B3 historische Konfliktreferenzen; R
 SF09d widersprüchliche Journal-Bezüge, SF09e/SF09f historische nicht gespiegelte Beobachtung), SC Lesekonsistenz
 (nebenläufiger Publish während der Lesesicht ohne Lock-Wait, Liste und Detail, Lesesicht-Vertrag; Review: SC04f–SC04j
 Verbindungsidentität, SC06 Zwischenspeicher der Informationstabellen); `h3c1_static_test.php` (SS01–SS11) und
-`h3c1_mutation_test.sh` (MC01–MC32).
+`h3c1_mutation_test.sh` (MC01–MC37; MC33–MC37 zu R5).
 
 ## 6. Atomare History-Erfassung
 
@@ -2646,7 +2647,7 @@ bietet keinen Einzelzonen-Publish (Abschnitt 5m).
 | E180 | (H3) Explizite Lesesicht je Lesevorgang (`REPEATABLE READ`, `READ ONLY`, `WITH CONSISTENT SNAPSHOT`), unabhängig von der Sitzungsisolation; Lesestand `readAt`; keine Einbettung in offene Transaktionen | freigegeben, umgesetzt (H3b, `ReadSnapshot`) |
 | E182 | (H3) Ereignisliste: eine Zeile je Änderungsmenge bzw. Publish-Lauf; Drift, AutoPTR und DynDNS-Lauf als verknüpfte eigene Zeilen | freigegeben; Änderungsmengen umgesetzt (H3b), Publish-Läufe umgesetzt (H3c1) |
 | E183 | (H3) Keyset-Vertrag: Ordnung (ts DESC, rank ASC, id DESC), Nachfolgerbedingung je Quelle, fixiertes `asOf`, versiegelter Cursor mit Fingerabdruck der Abfragesemantik, dokumentierte Grenze später Commits | freigegeben, umgesetzt (H3b, `HistoryCursor`, `HistoryEventReadService`) |
-| E184 | (H3) Serverseitige Filter (Zeitraum, Kategorie, Zone, Operation, Akteur, Kanal, Server, Publish-Ergebnis) mit rollenbezogener Anwendung; Seitengröße 50 (1–100) | freigegeben; umgesetzt für Änderungsmengen (H3b) und Publish-Läufe (H3c1; Zone, Ergebnis und Server auf denselben Versuch) |
+| E184 | (H3) Serverseitige Filter (Zeitraum, Kategorie, Zone, Operation, Akteur, Kanal, Server, Publish-Ergebnis) mit rollenbezogener Anwendung; Seitengröße 50 (1–100). Publish-Läufe: Zone, Ergebnis und Server auf denselben autorisierten Versuch; **R5 (07.12.2026):** für admin beim reinen Zonenfilter zusätzlich Zonen-Läufe ohne registrierten Versuch über `requested_zone_id` (nur ohne Ergebnis-/Serverfilter, nie für Läufe mit Versuchen, keine zusätzliche Sichtbarkeit für zoneadmins); `requestedZoneId` in der Admin-Laufzeile | freigegeben; umgesetzt für Änderungsmengen (H3b) und Publish-Läufe (H3c1 einschließlich R5) |
 | E185 | (H3) Zeitvertrag: gespeicherte Wanduhrzeit der Datenbank ohne Umrechnung und ohne Annahme der PHP-Zeitzone, gekennzeichnet; relative Zeiträume als Kalenderarithmetik; Hinweis zum Beobachtungsalter ab 2 × Monitoring-Intervall (R2, Verwendung ab H3c) | freigegeben, umgesetzt (H3b, `HistoryTime`) |
 | E186 | (H3) Rollenbezogene Ausgabe mit festen Feldern; keine globalen IDs für zoneadmins (Änderungsmengen, Läufe, Versuche) in HTML, URL, JSON, Verknüpfungen und Cursor; Verweise und Cursor sitzungs- und akteursgebunden versiegelt (libsodium `crypto_secretbox`, R1) mit fester Tokenlänge (`sodium_pad`); Audit-`seq` für zoneadmins nur über sichtbare Ereignisse; Revisionen über (Zone, Revisionsnummer) | freigegeben; umgesetzt für die History-Lesepfade (H3b) und die Publish History (H3c1); interne Fakten verlassen den Core nicht, `SyncViewPolicy` mit H3c2 |
 
@@ -2658,6 +2659,7 @@ Generators für `render_hash`; Entfernung der ungenutzten Tabelle `deployments` 
 
 | Datum | Änderung |
 |---|---|
+| 07.12.2026 | R5 freigegeben und umgesetzt: Admin-Zonenfilter findet Zonen-Läufe ohne registrierten Versuch über `requested_zone_id` (nur reiner Zonenfilter, nur Läufe ohne Versuch, Ergebnis-/Serverfilter weiter an Versuche gebunden, zoneadmins unverändert), `requestedZoneId` in der Admin-Laufzeile; E184 und Abschnitt 5o nachgeführt; Tests PA13–PA19, Mutationsproben MC33–MC37 |
 | 07.12.2026 | Review PR #115: R1 Verbindungsidentität (Publish History, Journal-Leser, Revisionspfad); R2 historische Beobachtungen früherer Zonen-IDs als interne Namensfakten (`readHistoricForName`, `nameVerification`); R3 Journal-Bezug mit Zonen- und Lauf-ID (`journalRef`); R4 Laufmarken unabhängig von der Epoche; R5 als offene Entscheidung bewertet; R6 Ursache des `INNODB_TRX`-Eintrags (Zwischenspeicher der Informationstabellen) bestimmt; Tests SF08e, SF09d–f, SC04f–j, SC06, Mutationsproben MC25–MC32 (Abschnitt 5o) |
 | 06.12.2026 | H3c1 umgesetzt: Abschnitt 5o (bestätigte Grundlagen A1/A6/A7, Ziel- und Zonenmatrix mit T13c/T13d, KR, P-Vertrag, Vektoren SZ-A1a–g, D1–D3, Ergänzungen B1–B4; Publish History als Quelle Rang 1, Faktenleser, gekapselte Lesemethoden, Tests); Abschnitt 5n (Verweis), 0, 16, 17, 18 und Register (E169–E178/E181, A1/A6/A7, KR, D1–D3, B1–B4, E179, E182, E184, E186) nachgeführt; H3c2 nicht freigegeben |
 | 06.12.2026 | Review PR #114: B1 – Audit-`seq` für zoneadmins nur über sichtbare Ereignisse; B2 – feste Tokenlänge versiegelter Verweise und Cursor (`sodium_pad`); B3 – interner Quellenvertrag mit geprüfter Lesesicht derselben Verbindung; Tests HA22/HA23, RA07, RP13–RP19, HC-I07–HC-I12, Mutationsproben MH18–MH23 |

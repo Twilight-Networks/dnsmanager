@@ -15,7 +15,9 @@
  *   Versuche, Zähler nur über sie. Laufstatus, Laufergebnis (publish_runs.result), Full Rebuild, Cleanup, Lauf- und
  *   Versuchs-IDs, Korrelation, Benutzer-ID, Fehlertexte, HTTP-Status und Agent-Felder nur für admin.
  * - Kombinierte Filter: Zone, Ergebnis und Zielserver gelten für DENSELBEN autorisierten Versuch (und dessen Zielzeile);
- *   ein Lauf trifft nur, wenn ein einzelner sichtbarer Versuch alle gesetzten Kriterien erfüllt.
+ *   ein Lauf trifft nur, wenn ein einzelner sichtbarer Versuch alle gesetzten Kriterien erfüllt. Ausnahme R5 (E184): Für
+ *   admin trifft beim reinen Zonenfilter (ohne Ergebnis- und Serverfilter) zusätzlich ein Zonen-Lauf OHNE registrierten
+ *   Versuch über requested_zone_id; er erscheint mit zones = [] und Zählern 0 (requestedZoneId nur für admin).
  * - Ergebniskategorie (D3) je Versuch nur aus dem gespeicherten outcome: published, partial, failed, unknown (NULL oder
  *   abandoned, Anzeige „Offen / Unbekannt“); "veröffentlicht" ist ein operatives Ergebnis, nie "synchron" (E65).
  * - Operation (Publish-Läufe speichern keine Operation): kind all ⇒ publish.all; kind zone mit DynDNS-Akteur ⇒
@@ -459,8 +461,23 @@ final class PublishHistoryReadService implements HistoryEventSource, Publication
             $params[] = $serverId;
         }
         $sql .= ' AND ' . $v['sql'] . ')';
+        $params = array_merge($params, $v['params']);
 
-        return ['sql' => $sql, 'params' => array_merge($params, $v['params'])];
+        // R5 (Freigabe 07.12.2026, E184): Nur admin (aktive DB-Rolle admin, in derselben Anweisung) und nur beim reinen
+        // Zonenfilter trifft zusätzlich ein Zonen-Lauf OHNE registrierten Versuch über requested_zone_id (z. B. vor J2
+        // gescheitert). Läufe mit Versuchen treffen ausschließlich über ihre Versuche; Ergebnis- und Serverfilter bleiben
+        // an registrierte Versuche gebunden. zoneadmins: keine zusätzliche Sichtbarkeit.
+        if ($actor->isAdmin() && $zoneId !== null && $result === null && $serverId === null) {
+            $adm = $this->adminOnly($actor);
+            if ($adm !== null) {
+                $alias = substr($runColumn, 0, (int)strrpos($runColumn, '.'));
+                $sql = "($sql OR ($alias.kind = 'zone' AND $alias.requested_zone_id = ?"
+                    . " AND NOT EXISTS (SELECT 1 FROM zone_publish_attempts vn WHERE vn.run_id = $runColumn) AND " . $adm['sql'] . '))';
+                $params = array_merge($params, [$zoneId], $adm['params']);
+            }
+        }
+
+        return ['sql' => $sql, 'params' => $params];
     }
 
     /** SQL-Bedingung der Ergebniskategorie (D3) auf eine outcome-Spalte (feste Literale) */
@@ -590,6 +607,8 @@ final class PublishHistoryReadService implements HistoryEventSource, Publication
             $row['status'] = self::runStatus((string)$r['status'], $alive);
             $row['result'] = $r['result'] === null ? null : (string)$r['result'];
             $row['fullRebuild'] = (int)$r['full_rebuild'] === 1;
+            // R5: angefragte Zone (Zonen-Läufe), auch für Läufe ohne registrierten Versuch (dann zones = [], Zähler 0)
+            $row['requestedZoneId'] = $r['requested_zone_id'] === null ? null : (int)$r['requested_zone_id'];
             $row['cleanup'] = array_map(static fn (array $c): array => ['serverId' => (int)$c['server_id'], 'serverName' => (string)$c['server_name'],
                 'serverNameSource' => 'historical', 'status' => PublishJournalReader::effectiveState((string)$c['status'], $alive)], $cleanup);
         }

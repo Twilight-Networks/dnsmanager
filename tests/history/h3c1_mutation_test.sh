@@ -1,6 +1,6 @@
 #!/bin/bash
 # Datei: tests/history/h3c1_mutation_test.sh
-# Zweck: H3c1 – Mutationsproben MC01–MC32 für die sicherheits- und fachrelevanten Regeln der Publish History und des
+# Zweck: H3c1 – Mutationsproben MC01–MC37 für die sicherheits- und fachrelevanten Regeln der Publish History und des
 #        Faktenlesers. Jede Probe ändert genau eine Stelle einer Kopie der Anwendung (exakter Textersatz, sonst Abbruch)
 #        und muss von der angegebenen Suite erkannt werden (Exitcode ≠ 0). Grundlage ist ein grüner Lauf der Suiten auf
 #        der unveränderten Kopie.
@@ -124,6 +124,20 @@ mutate MC22 "$S" "        if (!\$actor->isAdmin()) {
         \$adm" db:SF 'gelöschte Zone für zoneadmin'
 mutate MC23 "$P" "        return HistoryCursor::RANK_PUBLISH_RUN;" "        return HistoryCursor::RANK_CHANGE_SET;" db:PE \
     'Keyset: Publish-Quelle mit falschem Rang'
+# R5 (Freigabe 07.12.2026): Zonen-Läufe ohne Versuch beim reinen Admin-Zonenfilter
+mutate MC33 "$P" " AND NOT EXISTS (SELECT 1 FROM zone_publish_attempts vn WHERE vn.run_id = \$runColumn) AND \" . \$adm['sql']" \
+    " AND \" . \$adm['sql']" db:PA 'R5: requested_zone_id als alternative Trefferbedingung auch für Läufe mit Versuchen'
+mutate MC34 "$P" "        if (\$actor->isAdmin() && \$zoneId !== null && \$result === null && \$serverId === null) {
+            \$adm = \$this->adminOnly(\$actor);" "        if (\$zoneId !== null && \$result === null && \$serverId === null) {
+            \$adm = \$this->actorAccess->activeCondition(\$actor);" db:PA 'R5: zusätzliche Sichtbarkeit für zoneadmins'
+mutate MC35 "$P" "        if (\$actor->isAdmin() && \$zoneId !== null && \$result === null && \$serverId === null) {
+            \$adm" "        if (\$actor->isAdmin() && \$zoneId !== null) {
+            \$adm" db:PA 'R5: Lauf ohne Versuch trotz Ergebnis- oder Serverfilter'
+mutate MC36 "$P" "            \$row['requestedZoneId'] = \$r['requested_zone_id'] === null ? null : (int)\$r['requested_zone_id'];
+            \$row['cleanup'] =" "            \$row['cleanup'] =" db:PA 'R5: requestedZoneId fehlt in der Admin-Laufzeile'
+mutate MC37 "$P" "WHERE vn.run_id = \$runColumn) AND \" . \$adm['sql'] . '))';
+                \$params = array_merge(\$params, [\$zoneId], \$adm['params']);" "WHERE vn.run_id = \$runColumn)\" . '))';
+                \$params = array_merge(\$params, [\$zoneId]);" db:PA 'R5: Pfad ohne Prüfung der aktiven Admin-Rolle in der Anweisung'
 mutate MC24 "$P" " AND NOT EXISTS (SELECT 1 FROM zone_history_state zd_pub WHERE zd_pub.zone_id = \$column\"
                 . ' AND zd_pub.deleted_at IS NOT NULL))'" "\"
                 . ')'" static 'zoneadmin ohne Wächter „gelöschte Zone“ (Publish History)'
