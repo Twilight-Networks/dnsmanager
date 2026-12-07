@@ -1,5 +1,5 @@
 {
-  "_comment": "H3d (docs/ui/H3D.md, H3D-G1): neuer Menüpunkt History (pages/history.php) für admin und zoneadmin auf allen Seiten im Layout. Freigabe nur des Felds contract; der enge Nachweis (nur dieses Linkziel hinzugefügt, Formulare unverändert, nichts entfernt) erfolgt mit contract_diff.php.",
+  "_comment": "H3d (docs/ui/H3D.md): neuer Menüpunkt History (pages/history.php) für admin und zoneadmin auf allen Seiten im Layout (einschließlich der 403-Seiten im Layout seit U3). Abgeleitet aus dem Golden-Ergebnis der Ausgangsbasis 52965b0. Freigabe nur des Felds contract; der enge Nachweis (nur dieses Linkziel hinzugefügt, Formulare unverändert, nichts entfernt) erfolgt mit contract_diff.php.",
   "page/admin/dashboard": [
     "contract"
   ],
@@ -66,6 +66,15 @@
   "page/zoneadmin/dashboard": [
     "contract"
   ],
+  "page/zoneadmin/dyndns": [
+    "contract"
+  ],
+  "page/zoneadmin/dyndns_add": [
+    "contract"
+  ],
+  "page/zoneadmin/dyndns_edit1": [
+    "contract"
+  ],
   "page/zoneadmin/records_add": [
     "contract"
   ],
@@ -79,6 +88,21 @@
     "contract"
   ],
   "page/zoneadmin/records_z3": [
+    "contract"
+  ],
+  "page/zoneadmin/servers": [
+    "contract"
+  ],
+  "page/zoneadmin/servers_add": [
+    "contract"
+  ],
+  "page/zoneadmin/servers_edit2": [
+    "contract"
+  ],
+  "page/zoneadmin/system_health": [
+    "contract"
+  ],
+  "page/zoneadmin/update": [
     "contract"
   ],
   "page/zoneadmin/users": [
