@@ -295,6 +295,34 @@ final class SerialReferenceStore
         return $rows;
     }
 
+    /**
+     * H3c2 (M12, docs/ARCHITECTURE_HISTORY.md Abschnitt 5p): gebündelte Fassung von syncRowsForZone() für alle berechtigten
+     * Zonen (bzw. genau eine, $zoneId) in EINER Anweisung; die Spalte current_zone_id ordnet jede Zeile der aktuellen Zone
+     * zu, deren normalisierten Namen sie betrifft (auch frühere Zonen-IDs, ungeordnete Zeilen ohne Werte, Verluste, offene
+     * intents, administrative Referenzen). Gleiche feste Spalten, Berechtigung in derselben Anweisung, nicht sperrend, keine
+     * Auswertung; Serial-Auswahl und Ablöseregeln bleiben beim SerialReferenceReader.
+     *
+     * @param array{sql: string, params: array<int, int>} $access
+     * @return list<array<string, mixed>> geordnet nach current_zone_id, id
+     */
+    public function syncRowsForZones(array $access, ?int $zoneId = null): array
+    {
+        $sql = $access['sql'] ?? null;
+        $params = $access['params'] ?? null;
+        if (!is_string($sql) || $sql === '' || !is_array($params) || array_filter($params, static fn ($p): bool => !is_int($p)) !== []) {
+            throw new InvalidArgumentException('Ungültige Berechtigungsbedingung');
+        }
+        $cols = implode(', ', array_map(static fn (string $c): string => "r.$c", self::SYNC_COLUMNS));
+        $stmt = $this->pdo->prepare("SELECT z.id AS current_zone_id, $cols FROM zones z JOIN zone_serial_references r"
+            . " ON r.zone_name = CONVERT(" . self::normSql('z.name') . ' USING ascii) COLLATE ascii_bin'
+            . " WHERE ($sql)" . ($zoneId === null ? '' : ' AND z.id = ?') . ' ORDER BY z.id, r.id');
+        $stmt->execute(array_merge(array_values($params), $zoneId === null ? [] : [$zoneId]));
+        $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+        $stmt->closeCursor();
+
+        return $rows;
+    }
+
     /** @return list<int> Server mit Referenzzeilen für einen normalisierten Namen (D5) */
     public function serverIdsForName(string $zoneName): array
     {

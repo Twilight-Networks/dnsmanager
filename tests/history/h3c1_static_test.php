@@ -10,8 +10,9 @@
  * SS02 kein SELECT * in den neuen Dateien und Lesemethoden · SS03 Lesepfade ohne Schreib-, Sperr- oder DDL-Anweisungen
  * SS04 jede Datenabfrage der neuen Services mit Berechtigung · SS05 jede öffentliche Lesemethode in einer Lesesicht bzw.
  * mit assertActiveOn als erster Anweisung · SS06 Faktenleser und Fakten nicht aus Adaptern, Seiten, API oder Skripten
- * · SS07 readInSnapshot mit denselben Spalten wie lockAndRead · SS08 feste Spalten der Lesemethoden · SS09 kein
- * Evaluator, keine SyncViewPolicy (H3c2 nicht freigegeben) · SS10 Wächter „gelöschte Zone“ der Publish History
+ * · SS07 readInSnapshot mit denselben Spalten wie lockAndRead · SS08 feste Spalten der Lesemethoden · SS09 Evaluator und
+ * SyncViewPolicy nur als eigene Dateien (H3c2, freigegeben 07.12.2026), keine Zustandsableitung in den H3c1-Lesepfaden
+ * · SS10 Wächter „gelöschte Zone“ der Publish History
  * · SS11 (nur mit Basis-Verzeichnis = Stand vor H3c1) Umfang: genau die freigegebenen Dateien unter web/, nichts unter
  *   agent/, sql/, scripts/; lockAndRead, Serial-Auswahl und Schreibpfade der Stores unverändert
  */
@@ -151,7 +152,9 @@ foreach (['web', 'scripts', 'agent'] as $dir) {
             continue;
         }
         $rel = substr($f->getPathname(), strlen($app) + 1);
-        if (in_array($rel, ['web/inc/app/publish/ZoneSyncReadService.php', 'web/inc/app/publish/ZoneSyncFacts.php'], true)) {
+        // H3c2 (freigegeben 07.12.2026): der reine Evaluator ist der einzige weitere Core-Abnehmer der Fakten
+        if (in_array($rel, ['web/inc/app/publish/ZoneSyncReadService.php', 'web/inc/app/publish/ZoneSyncFacts.php',
+            'web/inc/app/publish/ZoneSyncEvaluator.php'], true)) {
             continue;
         }
         if (preg_match('/\b(ZoneSyncReadService|ZoneSyncFacts|getZoneSyncFacts)\b/', $read($f->getPathname()))) {
@@ -178,10 +181,11 @@ T::ok(SerialReferenceStore::SYNC_COLUMNS === ['id', 'source', 'zone_id', 'server
     'decision', 'code', 'file_state', 'served_state', 'file_serial', 'served_serial', 'file_hash', 'recorded_at']
     && !array_intersect(ServerVerificationStore::SYNC_COLUMNS, ['api_token', 'evidence']), 'SS08', 'feste Spalten (R4): syncRowsForZone wie vereinbart, ohne Evidenz und Namen');
 
-// SS09 H3c2 nicht vorgezogen
+// SS09 (angepasst mit der Freigabe von H3c2, 07.12.2026): Evaluator und Projektion existieren nur als eigene Dateien im
+// Publish-Core, nie in den H3c1-Lesepfaden; die Zustandsableitung bleibt außerhalb der Leser (SS09b)
 $h3c2 = array_values(array_filter(['ZoneSyncEvaluator', 'SyncViewPolicy'], static fn (string $c): bool =>
-    is_file("$P/$c.php") || is_file("$H/$c.php") || str_contains(implode('', $readCode), "class $c")));
-T::eq([], $h3c2, 'SS09', 'kein ZoneSyncEvaluator, keine SyncViewPolicy (H3c2 nicht freigegeben)');
+    !is_file("$P/$c.php") || is_file("$H/$c.php") || str_contains(implode('', $readCode), "class $c")));
+T::eq([], $h3c2, 'SS09', 'ZoneSyncEvaluator und SyncViewPolicy nur als eigene Dateien im Publish-Core (H3c2), nicht in den H3c1-Lesepfaden');
 T::ok(!preg_match('/\b(in_sync|content_equal|never_confirmed|pending_clean|targets_diverge)\b/', implode('', $readCode)), 'SS09b', 'keine Zustandsableitung (Zustandsnamen T/Z) in den H3c1-Lesepfaden');
 
 // SS10 Wächter gelöschte Zone in der Publish History

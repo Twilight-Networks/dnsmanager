@@ -70,7 +70,11 @@ mutate MC09 web/inc/app/publish/ServerVerificationStore.php "\" WHERE z.id = ? A
     "\" WHERE z.id = ? AND (\$sql OR 1 = 1) ORDER BY v.server_id\"" db:SF 'readForZone ohne Berechtigung'
 mutate MC10 web/inc/app/publish/SerialReferenceStore.php "\" WHERE z.id = ? AND (\$sql) ORDER BY r.id\"" \
     "\" WHERE z.id = ? AND (\$sql OR 1 = 1) ORDER BY r.id\"" db:SF 'syncRowsForZone ohne Berechtigung'
-mutate MC11 web/inc/app/publish/SerialReferenceStore.php "' USING ascii) COLLATE ascii_bin'" "' USING ascii) COLLATE ascii_bin AND r.zone_id = z.id'" db:SF \
+# H3c2 (M12): Die Fakten lesen über die gebündelten Store-Methoden; MC11/MC14/MC19/MC21/MC26 zielen deshalb auf deren
+# Fundstellen (gleiche Semantik), MC31 auf die unveränderte Einzelmethode (eindeutig mit der Folgezeile; erkannt über SF01b).
+mutate MC11 web/inc/app/publish/SerialReferenceStore.php "' USING ascii) COLLATE ascii_bin'
+            . \" WHERE (\$sql)\"" "' USING ascii) COLLATE ascii_bin AND r.zone_id = z.id'
+            . \" WHERE (\$sql)\"" db:SF \
     'B3: Referenzen früherer Zonen-IDs desselben Namens fehlen'
 mutate MC12 "$F" "'newSerial' => \$known ? \$hit[0]['soaSerial'] : null, 'newSerialKnown' => \$known," \
     "'newSerial' => \$known ? \$hit[0]['soaSerial'] : \$r['fileSerial'], 'newSerialKnown' => true," db:SF \
@@ -82,14 +86,14 @@ mutate MC28 "$F" "\$hit[0]['zoneId'] !== \$r['zoneId'] || \$hit[0]['runId']" "\$
 mutate MC13 "$F" "} elseif (\$r['source'] === 'loss') {" \
     "} elseif (\$r['source'] === 'loss' && !in_array(\$r['serverId'], array_column(array_filter(\$raw['serialRefs'], static fn (array \$x): bool => \$x['source'] === 'admin'), 'serverId'), true)) {" \
     db:SF 'B1: administrative Referenz hebt Verlust auf'
-mutate MC14 web/inc/app/publish/SerialReferenceStore.php "\" WHERE z.id = ? AND (\$sql) ORDER BY r.id\"" \
-    "\" WHERE z.id = ? AND (\$sql) AND (r.order_certain = 1 OR r.file_serial IS NOT NULL OR r.served_serial IS NOT NULL) ORDER BY r.id\"" db:SF \
+mutate MC14 web/inc/app/publish/SerialReferenceStore.php "\" WHERE (\$sql)\" . (\$zoneId === null ? '' : ' AND z.id = ?') . ' ORDER BY z.id, r.id'" \
+    "\" WHERE (\$sql) AND (r.order_certain = 1 OR r.file_serial IS NOT NULL OR r.served_serial IS NOT NULL)\" . (\$zoneId === null ? '' : ' AND z.id = ?') . ' ORDER BY z.id, r.id'" db:SF \
     'ungeordnete Beobachtungen ohne Werte entfallen'
 mutate MC15 "$S" "\$runMarkers = array_keys(\$store->runMarkers(0));" "\$runMarkers = array_keys(\$store->runMarkers(\$epoch['runKey'] ?? 0));" db:SF \
     'B1: Laufmarke des Epochenlaufs fehlt'
 mutate MC25 "$S" "\$runMarkers = array_keys(\$store->runMarkers(0));" "\$runMarkers = \$epoch === null ? [] : array_keys(\$store->runMarkers(0));" db:SF \
     'R4: Laufmarken bei fehlender Epoche verworfen'
-mutate MC26 "$S" "\$nameVerification = array_map(\$obsRow, \$zsv->readHistoricForName(\$zoneId, \$acc));" "\$nameVerification = [];" db:SF \
+mutate MC26 "$S" "foreach (\$zsv->readHistoricForNames(\$acc, \$zoneId) as \$v) {" "foreach ([] as \$v) {" db:SF \
     'R2: Beobachtungen früherer Zonen-IDs fehlen'
 mutate MC29 "$P" "        if (\$snapshot !== null && !\$snapshot->usesConnection(\$pdo)) {
             throw new InvalidArgumentException('Lesesicht gehört zu einer anderen Verbindung.');
@@ -97,8 +101,9 @@ mutate MC29 "$P" "        if (\$snapshot !== null && !\$snapshot->usesConnection
         if (\$journal" "        if (\$journal" db:SC 'R1: fremde Lesesicht in der Publish History angenommen'
 mutate MC30 "$P" "        if (\$journal !== null && !\$journal->usesConnection(\$pdo)) {" "        if (false) {" db:SC \
     'R1: Journal-Leser einer fremden Verbindung angenommen'
-mutate MC31 web/inc/app/publish/ServerVerificationStore.php "\" ON LOWER(TRIM(TRAILING '.' FROM v.zone_name)) = LOWER(TRIM(TRAILING '.' FROM z.name)) AND v.zone_id <> z.id\"" \
-    "\" ON LOWER(TRIM(TRAILING '.' FROM v.zone_name)) = LOWER(TRIM(TRAILING '.' FROM z.name))\"" db:SF \
+mutate MC31 web/inc/app/publish/ServerVerificationStore.php " AND v.zone_id <> z.id\"
+            . \" WHERE z.id = ? AND (\$sql) ORDER BY v.zone_id, v.server_id\");" "\"
+            . \" WHERE z.id = ? AND (\$sql) ORDER BY v.zone_id, v.server_id\");" db:SF \
     'R2: aktuelle Zone zusätzlich als historische Beobachtung (Vermischung)'
 mutate MC32 web/inc/app/history/ZoneHistoryReadService.php "        if (\$publications !== null && !\$publications->usesConnection(\$pdo)) {" "        if (false) {" db:SC \
     'R1: Veröffentlichungsquelle einer fremden Verbindung im Revisionspfad angenommen'
@@ -108,12 +113,12 @@ mutate MC17 web/inc/app/publish/PublishJournalReader.php "\$locks[\"r\$i\"], \$l
 mutate MC18 "$F" "if (\$v['lastServedSerial'] !== null && \$v['lastFileSerial'] !== null && \$a['soaSerial'] === \$v['lastServedSerial']
                     && \$a['soaSerial'] === \$v['lastFileSerial']) {" "if (true) {" db:SF 'B2: Kandidaten ohne Serial-Gleichheit'
 mutate MC19 web/inc/app/publish/PublishJournalReader.php "            if (self::isReactivation((string)\$row['changes'])) {
-                \$out[" "            if (true) {
-                \$out[" db:SF 'Deaktivierung als Reaktivierung'
+                \$out[(int)\$row['zone_id']]" "            if (true) {
+                \$out[(int)\$row['zone_id']]" db:SF 'Deaktivierung als Reaktivierung'
 mutate MC20 "$F" "                    && \$r['runKey'] === (\$v['lastRunId'] ?? 0) && \$r['orderCertain'] === 1" \
     "                    && \$r['orderCertain'] === 1" db:SF 'M_t ohne Laufschlüssel'
-mutate MC21 "$S" "' FROM zones z LEFT JOIN zone_history_state h ON h.zone_id = z.id WHERE z.id = ? AND ' . \$acc['sql']," \
-    "' FROM zones z LEFT JOIN zone_history_state h ON h.zone_id = z.id WHERE z.id = ? AND (1 = 1 OR ' . \$acc['sql'] . ')'," db:SF \
+mutate MC21 "$S" "' FROM zones z LEFT JOIN zone_history_state h ON h.zone_id = z.id WHERE (' . \$acc['sql'] . \")\$zf ORDER BY z.id\"" \
+    "' FROM zones z LEFT JOIN zone_history_state h ON h.zone_id = z.id WHERE (1 = 1 OR ' . \$acc['sql'] . \"))\$zf ORDER BY z.id\"" db:SF \
     'Fakten einer fremden Zone'
 mutate MC22 "$S" "        if (!\$actor->isAdmin()) {
             return null;

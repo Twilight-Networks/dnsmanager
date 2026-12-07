@@ -55,7 +55,8 @@ final class PublishHistoryReadService implements HistoryEventSource, Publication
 
     public const ACTOR_OPTIONS_LIMIT = 200;
 
-    private const REF_RUN = 'history_publish_run';
+    /** Zweck versiegelter Laufverweise (auch SyncViewPolicy: Lauf von P, H3c2) */
+    public const REF_RUN = 'history_publish_run';
 
     private const RUN_COLUMNS = 'pr.id, pr.kind, pr.requested_zone_id, pr.full_rebuild, pr.history_watermark, pr.actor_type, pr.actor_user_id,'
         . ' pr.actor_dyndns_account_id, pr.channel, pr.correlation_id, pr.started_at, pr.status, pr.result, pr.finished_at,'

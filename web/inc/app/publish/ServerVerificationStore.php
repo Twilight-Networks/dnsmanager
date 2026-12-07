@@ -185,6 +185,49 @@ final class ServerVerificationStore
     }
 
     /**
+     * H3c2 (M12, docs/ARCHITECTURE_HISTORY.md Abschnitt 5p): gebündelte Fassung von readForZone() für alle berechtigten
+     * Zonen (bzw. genau eine, $zoneId) in EINER Anweisung – gleiche Spalten, gleiche Berechtigung ($access auf z.id) in
+     * derselben Anweisung, nicht sperrend. Keine Parameterliste proportional zur Zonenzahl.
+     *
+     * @param array{sql: string, params: array<int, int>} $access
+     * @return list<array<string, mixed>> geordnet nach zone_id, server_id
+     */
+    public function readForZones(array $access, ?int $zoneId = null): array
+    {
+        [$sql, $params] = self::accessParts($access);
+        $cols = implode(', ', array_map(static fn (string $c): string => "v.$c", self::SYNC_COLUMNS));
+        $stmt = $this->pdo->prepare("SELECT $cols FROM zones z JOIN zone_server_verification v ON v.zone_id = z.id"
+            . " WHERE ($sql)" . ($zoneId === null ? '' : ' AND z.id = ?') . ' ORDER BY v.zone_id, v.server_id');
+        $stmt->execute(array_merge($params, $zoneId === null ? [] : [$zoneId]));
+        $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+        $stmt->closeCursor();
+
+        return $rows;
+    }
+
+    /**
+     * H3c2 (M12): gebündelte Fassung von readHistoricForName(): Beobachtungen früherer Zonen-IDs desselben normalisierten
+     * Namens je berechtigter aktueller Zone (Spalte current_zone_id), nie die aktuelle Zone selbst. Berechtigung auf die
+     * aktuelle Zone in derselben Anweisung, nicht sperrend.
+     *
+     * @param array{sql: string, params: array<int, int>} $access
+     * @return list<array<string, mixed>> geordnet nach current_zone_id, zone_id, server_id
+     */
+    public function readHistoricForNames(array $access, ?int $zoneId = null): array
+    {
+        [$sql, $params] = self::accessParts($access);
+        $cols = implode(', ', array_map(static fn (string $c): string => "v.$c", self::SYNC_COLUMNS));
+        $stmt = $this->pdo->prepare("SELECT z.id AS current_zone_id, $cols FROM zones z JOIN zone_server_verification v"
+            . " ON LOWER(TRIM(TRAILING '.' FROM v.zone_name)) = LOWER(TRIM(TRAILING '.' FROM z.name)) AND v.zone_id <> z.id"
+            . " WHERE ($sql)" . ($zoneId === null ? '' : ' AND z.id = ?') . ' ORDER BY z.id, v.zone_id, v.server_id');
+        $stmt->execute(array_merge($params, $zoneId === null ? [] : [$zoneId]));
+        $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+        $stmt->closeCursor();
+
+        return $rows;
+    }
+
+    /**
      * @param array<string, mixed> $access
      * @return array{0: string, 1: list<int>}
      */
