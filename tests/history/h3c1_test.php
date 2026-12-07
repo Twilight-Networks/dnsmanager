@@ -392,6 +392,7 @@ if ($group('SF')) {
     T::ok((new ServerVerificationStore($p))->readForZone(2, $accZ) === [] && (new SerialReferenceStore($p))->syncRowsForZone(2, $accZ) === []
         && (new PublishJournalReader($p))->reactivationsForZone(2, $accZ) === [] && count((new ServerVerificationStore($p))->readForZone(1, $accA)) === 2
         && (new ServerVerificationStore($p))->readForZone(1, $accZ) !== []
+        && (new ServerVerificationStore($p))->readHistoricForName(1, $accA) === []   // R2: eigene Beobachtungen nie als historisch
         && (new ServerVerificationStore($p))->readForZone(1, $accessFor($p, H2b::inactive())) === []
         && (new SerialReferenceStore($p))->syncRowsForZone(1, $accessFor($p, H2b::inactive())) === []
         && (new PublishJournalReader($p))->reactivationsForZone(1, $accessFor($p, H2b::inactive())) === []
@@ -518,6 +519,13 @@ if ($group('SF')) {
         && !$fE->runs[$R[3]]['as5Marker'] && $fE2->runs[$R[1]]['epochPosition'] === 'before' && !$fE2->runs[$R[1]]['as5Marker']
         && in_array("1:{$R[3]}", $fb, true) && in_array("2:{$R[3]}", $fb, true) && in_array("1:{$R[4]}", $fb, true) && !in_array("1:{$R[2]}", $fb, true),
         'SF08b', 'Versuche vor, an und nach der Epoche; fehlende Laufmarke nach der Epoche mit as2 ⇒ Rückfall-Lücke je Server');
+    // SF08e (Review PR #115, R4): fehlende Epoche bei vorhandener Laufmarke – die Marke bleibt eigenständiger Fakt
+    $p->exec("DELETE FROM zone_serial_references WHERE source = 'epoch'");
+    $fM = $A['sync']->getZoneSyncFacts($admin, 1);
+    T::eq(['epoch' => null, 'markers' => [$R[2]], 'r2' => [true, 'none'], 'r3' => [false, 'none']], ['epoch' => $fM->epoch, 'markers' => $fM->runMarkers,
+        'r2' => [$fM->runs[$R[2]]['as5Marker'], $fM->runs[$R[2]]['epochPosition']], 'r3' => [$fM->runs[$R[3]]['as5Marker'], $fM->runs[$R[3]]['epochPosition']]],
+        'SF08e', 'R4: fehlende Epoche ≠ fehlende Laufmarken – vorhandene AS5-Laufmarke bleibt Fakt, Lage none');
+    $p->prepare("INSERT INTO zone_serial_references (source, run_key, recorded_at) SELECT 'epoch', ?, started_at FROM publish_runs WHERE id = ?")->execute([$R[2], $R[2]]);
     $p->exec("DELETE FROM zone_serial_references WHERE source = 'run'");
     $fN = $A['sync']->getZoneSyncFacts($admin, 1);
     T::ok($fN->runs[$R[2]]['epochPosition'] === 'at' && !$fN->runs[$R[2]]['as5Marker'] && $fN->runMarkers === [], 'SF08c', 'Lauf an der Epochengrenze ohne Laufmarke (Epoche aus Monitoring) erkennbar');
@@ -530,6 +538,11 @@ if ($group('SF')) {
     $p = H2b::reset(true);
     $a = new As5FakeAgent();
     $publishZone($p, $a, 2);   // legacy: Versuch ohne agent_check (Bezugsziel der nicht bestimmbaren Konfliktzeile)
+    // R3: zwei legacy-Versuche von delta (ohne agent_check) als Bezugsziele widersprüchlicher Konfliktzeilen
+    $publishZone($p, $a, 6);
+    $l1 = (int)H2b::one($p, 'SELECT MAX(id) FROM zone_publish_attempts WHERE zone_id = 6');
+    $publishZone($p, $a, 6);
+    $l2 = (int)H2b::one($p, 'SELECT MAX(id) FROM zone_publish_attempts WHERE zone_id = 6');
     $a->modes[IP1] = 'observe';
     $a->modes[IP2] = 'observe';
     $a->file[IP2 . '|delta.h2b.test'] = ['serial' => 4000000000, 'sha' => str_repeat('b', 64)];
@@ -537,6 +550,9 @@ if ($group('SF')) {
     $r6 = $publishZone($p, $a, 6);
     $att6 = (int)H2b::one($p, 'SELECT MAX(id) FROM zone_publish_attempts WHERE zone_id = 6');
     $ser6 = (int)H2b::one($p, 'SELECT soa_serial FROM zone_publish_attempts WHERE id = ?', [$att6]);
+    // R2: Beobachtung der späteren Vorgängerzone nach der Epoche ohne Spiegelzeile (z. B. Rückfall) – bleibt nach der Löschung
+    $p->exec('UPDATE zone_server_verification SET last_run_id = last_run_id + 1000, last_observed_at = NOW(6), verified_at = NOW(6)'
+        . " WHERE zone_id = 6 AND server_id = 2 AND last_state = 'verified'");
     $ok(H2b::zones($p)->deleteZone($admin, 6), 'delta löschen');
     $ok(H2b::zones($p)->createZone($admin, H2b::newZone('Delta.h2b.test', [2], 2)), 'Delta neu');
     $z7 = (int)H2b::one($p, "SELECT id FROM zones WHERE name = 'Delta.h2b.test'");
@@ -547,6 +563,17 @@ if ($group('SF')) {
         . " file_state, file_serial, config_state, served_state, served_serial) VALUES ('agent_check', 6, 'delta.h2b.test', 1, 'ns1.h2b.test', 1, ?,"
         . " 'would_reject', 'serial_conflict', 'valid', 123, 'yes', 'served', 123)")->execute([$betaAtt]);
     $bad = (int)H2b::one($p, 'SELECT MAX(id) FROM zone_serial_references');
+    // R3: widersprüchliche Bezüge innerhalb desselben normalisierten Namens (delta): Lauf-ID bzw. Zonen-ID der Referenz
+    // passen nicht zum Versuch
+    $ins = $p->prepare("INSERT INTO zone_serial_references (source, zone_id, zone_name, server_id, server_name, run_key, attempt_id, decision, code,"
+        . " file_state, file_serial, config_state, served_state, served_serial) VALUES ('agent_check', ?, 'delta.h2b.test', 2, 'ns2.h2b.test', ?, ?,"
+        . " 'would_reject', 'serial_conflict', 'valid', 77, 'yes', 'served', 77)");
+    $run1 = (int)H2b::one($p, 'SELECT run_id FROM zone_publish_attempts WHERE id = ?', [$l1]);
+    $run2 = (int)H2b::one($p, 'SELECT run_id FROM zone_publish_attempts WHERE id = ?', [$l2]);
+    $ins->execute([6, $run1 + 999, $l1]);
+    $badRun = (int)H2b::one($p, 'SELECT MAX(id) FROM zone_serial_references');
+    $ins->execute([2, $run2, $l2]);
+    $badZone = (int)H2b::one($p, 'SELECT MAX(id) FROM zone_serial_references');
     $A = $svc($p, $KEY_A);
     $Z = $svc($p, $KEY_Z);
     $f7 = $Z['sync']->getZoneSyncFacts($zoneadmin, $z7);
@@ -559,6 +586,28 @@ if ($group('SF')) {
     T::eq(['newSerial' => null, 'newSerialKnown' => false, 'foreignRows' => true], ['newSerial' => array_key_exists('newSerial', $cb) ? $cb['newSerial'] : 'fehlt',
         'newSerialKnown' => $cb['newSerialKnown'] ?? 'fehlt', 'foreignRows' => count(array_filter($f7?->serialRefs ?? [], static fn (array $r): bool => !$r['sameZone'])) >= 3],
         'SF09b', 'B3: nicht eindeutig bestimmbarer Journal-Bezug ⇒ newSerial null (keine unbegründete Auflösung); Zeilen früherer Zonen-IDs nur intern');
+    $cr = static fn (int $id): array => array_intersect_key(array_values(array_filter($f7?->conflicts ?? [], static fn (array $c): bool => $c['refId'] === $id))[0] ?? [],
+        array_flip(['newSerial', 'newSerialKnown', 'journalRef']));
+    T::eq(['ok' => ['newSerial' => $ser6, 'newSerialKnown' => true, 'journalRef' => 'ok'],
+        'missing' => ['newSerial' => null, 'newSerialKnown' => false, 'journalRef' => 'missing'],
+        'run' => ['newSerial' => null, 'newSerialKnown' => false, 'journalRef' => 'contradicting'],
+        'zone' => ['newSerial' => null, 'newSerialKnown' => false, 'journalRef' => 'contradicting']],
+        ['ok' => $cr((int)($cf['refId'] ?? 0)), 'missing' => $cr($bad), 'run' => $cr($badRun), 'zone' => $cr($badZone)], 'SF09d',
+        'R3: Journal-Bezug nur bei übereinstimmender Zonen- und Lauf-ID; fehlend bzw. widersprüchlich ⇒ newSerial null, newSerialKnown false');
+    // R2: historische nicht gespiegelte Beobachtung nur als interner Namensfakt, nie als aktuelle Beobachtung
+    $nv = array_values(array_filter($f7?->nameVerification ?? [], static fn (array $v): bool => $v['zoneId'] === 6 && $v['serverId'] === 2))[0] ?? [];
+    $hg = array_values(array_filter($f7?->referenceGaps ?? [], static fn (array $g): bool => $g['kind'] === 'unmirrored_observation'));
+    T::eq(['verification' => [], 'matches' => [], 'nameVerification' => ['zoneId' => 6, 'mirrorRefId' => null, 'sameZone' => false],
+        'gaps' => [['serverId' => 2, 'zoneId' => 6, 'sameZone' => false]]],
+        ['verification' => $f7?->verification, 'matches' => $f7?->matches,
+        'nameVerification' => array_intersect_key($nv, array_flip(['zoneId', 'sameZone', 'mirrorRefId'])),
+        'gaps' => array_map(static fn (array $g): array => array_intersect_key($g, array_flip(['serverId', 'zoneId', 'sameZone'])), $hg)], 'SF09e',
+        'R2: nicht gespiegelte Beobachtung der gelöschten Vorgängerzone nach der Epoche als Namensfakt und Lücke; keine aktuelle Beobachtung der neuen Zone');
+    T::ok((new ServerVerificationStore($p))->readHistoricForName($z7, $accessFor($p, H2b::inactive())) === []
+        && (new ServerVerificationStore($p))->readHistoricForName(1, $accessFor($p, $zoneadmin)) === []
+        && count((new ServerVerificationStore($p))->readHistoricForName($z7, $accessFor($p, $zoneadmin))) === 1
+        && (new ServerVerificationStore($p))->readHistoricForName(2, $accessFor($p, $zoneadmin)) === [], 'SF09f',
+        'readHistoricForName: Berechtigung auf die aktuelle Zone in derselben Anweisung; nur frühere Zonen-IDs');
     $outZ = json_encode([$allEvents($Z['ev'], $zoneadmin, $wide), $Z['zh']->listFilterOptions($zoneadmin, $wide)]);
     T::ok(!str_contains($outZ, '"zoneId":6') && !str_contains($outZ, '4000000000') && !str_contains($outZ, '"attemptId"'),
         'SF09c', 'zoneadmin-Ausgaben ohne frühere Zonen-ID, Versuche oder Konfliktwerte');
@@ -585,7 +634,17 @@ if ($group('SC')) {
     $mid = $H['sync']->getZoneSyncFacts($admin, 1);
     $after = $A['sync']->getZoneSyncFacts($admin, 1);
     $ids = static fn (ZoneSyncFacts $f): array => array_column($f->attempts, 'id');
-    T::eq(['attempts' => true, 'targets' => true, 'refs' => true, 'verification' => true, 'runs' => true, 'after' => true, 'waits' => 0, 'inTrx' => 0, 'locks' => 0], [
+    // Review PR #115, R6: Die Tabellen INNODB_TRX/INNODB_LOCKS/INNODB_LOCK_WAITS werden aus einem Zwischenspeicher gelesen,
+    // der höchstens alle 0,1 s aufgefrischt wird (SC06). Die Abfrage von INNODB_LOCK_WAITS im Haken füllt ihn, solange die
+    // Lesesicht offen ist; deshalb wird hier erst nach mehr als 0,1 s ohne weitere Abfrage dieser Tabellen geprüft – über
+    // die Leseverbindung selbst UND über eine getrennte Beobachtungsverbindung.
+    $mon = H2b::pdo();
+    usleep(250000);
+    $openSelf = H2b::hasOpenTrx($p);
+    $openExt = (int)H2b::one($mon, 'SELECT COUNT(*) FROM information_schema.INNODB_TRX WHERE trx_mysql_thread_id = ?', [(int)H2b::one($p, 'SELECT CONNECTION_ID()')]);
+    T::eq(['openSelf' => false, 'openExt' => 0, 'attempts' => true, 'targets' => true, 'refs' => true, 'verification' => true, 'runs' => true,
+        'after' => true, 'waits' => 0, 'inTrx' => 0, 'locks' => 0], [
+        'openSelf' => $openSelf, 'openExt' => $openExt,
         'attempts' => $ids($mid) === $ids($before),
         'targets' => array_values(array_unique(array_column($mid->attemptTargets, 'attemptId'))) === array_values(array_unique(array_column($before->attemptTargets, 'attemptId'))),
         'refs' => max(array_column($mid->serialRefs, 'id')) === max(array_column($before->serialRefs, 'id')),
@@ -594,7 +653,7 @@ if ($group('SC')) {
         // Vertrag wie H3b HC-I12: keine offene Transaktion auf der Leseverbindung und keine von ihr gehaltene Sperre
         'inTrx' => (int)H2b::one($p, 'SELECT @@in_transaction'),
         'locks' => (int)H2b::one($p, 'SELECT COALESCE(SUM(trx_rows_locked + trx_tables_locked + trx_lock_structs), 0) FROM information_schema.INNODB_TRX WHERE trx_mysql_thread_id = CONNECTION_ID()'),
-    ], 'SC01', 'Fakten in einer Lesesicht: nebenläufiger Publish (ohne Lock-Wait) nach dem Lesebeginn unsichtbar, danach sichtbar');
+    ], 'SC01', 'Fakten in einer Lesesicht: nebenläufiger Publish (ohne Lock-Wait) nach dem Lesebeginn unsichtbar, danach sichtbar; danach keine Transaktion, Sperre oder InnoDB-Transaktion (selbst und fremd beobachtet)');
     $newRun = $lastRun($p);
     $hookList = static function (string $phase) use ($p2, $a, $publishZone): void {
         if ($phase === 'snapshot') {
@@ -626,6 +685,21 @@ if ($group('SC')) {
         'SC04b', 'Lesesicht einer fremden Verbindung ⇒ LogicException');
     T::throws(LogicException::class, fn () => (new ZoneSnapshotReader($p))->readInSnapshot(1, $accessFor($p, $admin), new ReadSnapshot($p)), 'SC04c', 'readInSnapshot ohne Lesesicht ⇒ LogicException');
     T::throws(InvalidArgumentException::class, fn () => new ZoneSyncReadService($p, new ZoneAccess($p), new ActorAccess($p), new ReadSnapshot($p2)), 'SC04d', 'Faktenleser mit Lesesicht einer anderen Verbindung abgewiesen');
+    // Review PR #115, R1: Verbindungsidentität der Publish History und der Revisions-/Detailpfade
+    $sealX = new HistoryRefSealer($KEY_A);
+    T::throws(InvalidArgumentException::class, fn () => new PublishHistoryReadService($p, new ZoneAccess($p), new ActorAccess($p), $sealX, new ReadSnapshot($p2)),
+        'SC04f', 'Publish History mit Lesesicht einer anderen Verbindung abgewiesen');
+    T::throws(InvalidArgumentException::class, fn () => new PublishHistoryReadService($p, new ZoneAccess($p), new ActorAccess($p), $sealX, null, new PublishJournalReader($p2)),
+        'SC04g', 'Publish History mit Journal-Leser einer anderen Verbindung abgewiesen');
+    $pubOther = new PublishHistoryReadService($p2, new ZoneAccess($p2), new ActorAccess($p2), $sealX);
+    T::throws(InvalidArgumentException::class, fn () => new ZoneHistoryReadService($p, new ZoneAccess($p), new ActorAccess($p), $sealX, null, $pubOther),
+        'SC04h', 'Revisionspfad: Veröffentlichungsquelle einer anderen Verbindung abgewiesen');
+    T::throws(InvalidArgumentException::class, fn () => new ZoneHistoryReadService($p, new ZoneAccess($p), new ActorAccess($p), $sealX, new ReadSnapshot($p2)),
+        'SC04i', 'Revisionspfad: Lesesicht einer anderen Verbindung abgewiesen');
+    $same = new PublishHistoryReadService($p, new ZoneAccess($p), new ActorAccess($p), $sealX, new ReadSnapshot($p), new PublishJournalReader($p));
+    T::ok($same->getPublishRun($admin, $ref) !== null && is_array($same->listAttemptsForRevision($admin, 1, 1))
+        && (int)H2b::one($p, 'SELECT @@in_transaction') === 0 && (int)H2b::one($p2, 'SELECT @@in_transaction') === 0, 'SC04j',
+        'gleiche Verbindung: Detail- und Revisionspfad mit injizierter Lesesicht und Journal-Leser; keine offene Transaktion');
     $p->exec('START TRANSACTION');
     T::throws(LogicException::class, fn () => $A['sync']->getZoneSyncFacts($admin, 1), 'SC04e', 'Faktenleser in offener Transaktion ⇒ LogicException');
     $p->exec('ROLLBACK');
@@ -634,9 +708,33 @@ if ($group('SC')) {
     $fresh['sync']->getZoneSyncFacts($admin, 1);
     $fresh['ev']->listEvents($admin, $wide);
     $fresh['pub']->getPublishRun($admin, $ref);
+    usleep(250000);   // Zwischenspeicher der INNODB_*-Tabellen (SC06)
     T::ok((int)H2b::one($p, 'SELECT @@in_transaction') === 0 && (int)$p->query("SELECT IS_FREE_LOCK('" . PublishLedger::MAIN_LOCK . "')")->fetchColumn() === 1
-        && !H2b::hasOpenTrx($pF) && (int)H2b::one($pF, 'SELECT @@in_transaction') === 0, 'SC05',
-        'keine offene Transaktion, keine gehaltene Sperre; frische Verbindung nach Faktenleser, Liste und Detail ohne InnoDB-Transaktion');
+        && !H2b::hasOpenTrx($p) && !H2b::hasOpenTrx($pF) && (int)H2b::one($pF, 'SELECT @@in_transaction') === 0, 'SC05',
+        'keine offene Transaktion, keine gehaltene Sperre, keine InnoDB-Transaktion auf der Szenario- und einer frischen Verbindung');
+
+    // SC06 (Review PR #115, R6): minimaler, anwendungsunabhängiger Fall des Zwischenspeichers der INNODB_*-Tabellen.
+    // Eine zweite Verbindung fragt INNODB_LOCK_WAITS ab, während eine Read-only-Lesesicht offen ist (Cache älter als
+    // 0,1 s); innerhalb von 0,1 s nach dem COMMIT zeigt INNODB_TRX den bereits beendeten Eintrag (trx_id 0, read-only,
+    // ohne Sperren) noch an, danach nicht mehr. @@in_transaction ist durchgehend 0. Dies ist das in SC01 ursprünglich
+    // beobachtete Bild; es betrifft nur die Beobachtung über die Informationstabellen, nicht die Transaktion.
+    $cX = H2b::pdo();
+    $tX = (int)H2b::one($cX, 'SELECT CONNECTION_ID()');
+    usleep(250000);
+    $cX->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+    $cX->exec('START TRANSACTION READ ONLY, WITH CONSISTENT SNAPSHOT');
+    $cX->query('SELECT COUNT(*) FROM zones')->fetchColumn();
+    H2b::lockWaits($p2);
+    $cX->exec('COMMIT');
+    $inTrxX = (int)H2b::one($cX, 'SELECT @@in_transaction');
+    $stale = H2b::all($mon, 'SELECT trx_id, trx_is_read_only, trx_lock_structs FROM information_schema.INNODB_TRX WHERE trx_mysql_thread_id = ?', [$tX]);
+    usleep(250000);
+    $later = H2b::all($mon, 'SELECT trx_id FROM information_schema.INNODB_TRX WHERE trx_mysql_thread_id = ?', [$tX]);
+    T::eq(['inTrx' => 0, 'stale' => [['trx_id' => 0, 'trx_is_read_only' => 1, 'trx_lock_structs' => 0]], 'later' => []],
+        ['inTrx' => $inTrxX, 'stale' => array_map(static fn (array $r): array => array_map('intval', $r), $stale), 'later' => $later], 'SC06',
+        'R6: Zwischenspeicher der INNODB_*-Tabellen (≤ 0,1 s) zeigt die beendete Lesesicht kurzzeitig weiter an; danach kein Eintrag');
+    $cX = null;
+    $mon = null;
     $pF = null;
     $p2 = null;
 }

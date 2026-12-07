@@ -17,13 +17,17 @@
  *   Laufmarke und Lage zur Epoche (before | at | after | none); B1.
  * - verification: Beobachtungen je Server (last_* aktuell, verified_* nur historisch, E171) mit mirrorRefId (M_t).
  * - serialRefs: alle Referenzzeilen des normalisierten Namens (auch früherer Zonen-IDs: sameZone = false), ungeordnete
- *   Zeilen auch ohne Werte; epoch, runMarkers.
+ *   Zeilen auch ohne Werte; epoch, runMarkers (alle AS5-Laufmarken, auch ohne Epoche; Review PR #115, R4).
+ * - nameVerification: Beobachtungen FRÜHERER Zonen-IDs desselben normalisierten Namens mit mirrorRefId – nur interne
+ *   Namensfakten für Referenzlücken, nie aktuelle Beobachtung (Review PR #115, R2).
  * - nameTargets: Journal-Zielzeilen des normalisierten Namens über alle Zonen-IDs (für B1-Rückfallerkennung und B3).
  * - conflicts: agent_check mit Serial-Code (reject oder would_reject) je Paar mit den Serials für KR2 (neue Serial des
  *   konfliktbehafteten Versuchs aus dem Journal-Bezug, Datei- und ausgelieferte Serial); newSerial = null, wenn der
- *   Journal-Bezug fehlt oder nicht eindeutig ist (B3: keine unbegründete Auflösung).
+ *   Journal-Bezug fehlt, mehrdeutig ist oder in Zonen-ID bzw. Lauf-ID widerspricht (journalRef missing | ambiguous |
+ *   contradicting | ok; B3, Review PR #115 R3: keine unbegründete Auflösung).
  * - referenceGaps: unvollständige Referenzdaten je Server (fallback_run, open_intent, loss, uncertain_order,
- *   unmirrored_observation) – OHNE Aufhebung durch administrative Referenzen (B1); adminRefIds getrennt.
+ *   unmirrored_observation, je mit zoneId/sameZone) – OHNE Aufhebung durch administrative Referenzen (B1); adminRefIds
+ *   getrennt.
  * - matches je Server: hashMatches (Versuche mit file_hash = last_file_hash) und candidates (K: zusätzlich
  *   soa_serial = last_served_serial = last_file_serial) – B2, Auswertung in H3c2.
  * - reactivations, cleanup, readAt.
@@ -50,6 +54,7 @@ final class ZoneSyncFacts
      * @param array<int, array{hashMatches: list<int>, candidates: list<int>}> $matches
      * @param array<int, list<int>>               $reactivations
      * @param list<array<string, mixed>>          $cleanup
+     * @param list<array<string, mixed>>          $nameVerification Beobachtungen früherer Zonen-IDs desselben Namens (intern, R2)
      */
     public function __construct(
         public readonly int $zoneId,
@@ -74,7 +79,8 @@ final class ZoneSyncFacts
         public readonly array $adminRefIds,
         public readonly array $matches,
         public readonly array $reactivations,
-        public readonly array $cleanup
+        public readonly array $cleanup,
+        public readonly array $nameVerification = []
     ) {
     }
 
@@ -115,23 +121,38 @@ final class ZoneSyncFacts
         }
 
         // M_t: geordnete Spiegelzeile der aktuellen Beobachtung (Quelle = last_method, zone_verify ≙ monitoring,
-        // run_key = last_run_id, gleiche Werte, order_certain = 1, gleiche zone_id, höchste ID)
-        $verification = [];
-        foreach ($raw['verification'] as $v) {
+        // run_key = last_run_id, gleiche Werte, order_certain = 1, gleiche zone_id, höchste ID); für historische
+        // Beobachtungen (Review PR #115, R2) mit deren eigener zone_id
+        $mirrorOf = static function (array $v, array $serialRefs): ?int {
             $method = $v['lastMethod'] === 'zone_verify' ? 'monitoring' : $v['lastMethod'];
             $mirror = null;
-            foreach ($raw['serialRefs'] as $r) {
-                if ($r['zoneId'] === $raw['zoneId'] && $r['serverId'] === $v['serverId'] && $r['source'] === $method
+            foreach ($serialRefs as $r) {
+                if ($r['zoneId'] === $v['zoneId'] && $r['serverId'] === $v['serverId'] && $r['source'] === $method
                     && $r['runKey'] === ($v['lastRunId'] ?? 0) && $r['orderCertain'] === 1 && $r['obsState'] === $v['lastState']
                     && $r['fileSerial'] === $v['lastFileSerial'] && $r['fileHash'] === $v['lastFileHash']
                     && $r['servedSerial'] === $v['lastServedSerial']) {
                     $mirror = max($mirror ?? 0, $r['id']);
                 }
             }
-            $verification[] = $v + ['mirrorRefId' => $mirror];
+
+            return $mirror;
+        };
+        $verification = [];
+        foreach ($raw['verification'] as $v) {
+            $verification[] = $v + ['mirrorRefId' => $mirrorOf($v, $raw['serialRefs'])];
+        }
+        // R2: Beobachtungen früherer Zonen-IDs desselben normalisierten Namens – nur interne Namensfakten
+        $nameVerification = [];
+        foreach ($raw['nameVerification'] ?? [] as $v) {
+            if ($v['zoneId'] === $raw['zoneId']) {
+                continue;   // aktuelle Zone nur über verification
+            }
+            $nameVerification[] = $v + ['mirrorRefId' => $mirrorOf($v, $raw['serialRefs']), 'sameZone' => false];
         }
 
-        // B3: Konfliktreferenzen mit den Serials für KR2 (neue Serial über den Journal-Bezug attempt_id × server_id)
+        // B3: Konfliktreferenzen mit den Serials für KR2. Der Journal-Bezug gilt nur, wenn GENAU eine Zielzeile des
+        // normalisierten Namens zu attempt_id × server_id existiert UND deren Zonen-ID und Lauf-ID mit der Referenz
+        // übereinstimmen (Review PR #115, R3); fehlend, mehrdeutig oder widersprüchlich ⇒ newSerial = null.
         $journal = [];
         foreach ($raw['nameTargets'] as $j) {
             $journal[$j['attemptId'] . '|' . $j['serverId']][] = $j;
@@ -143,17 +164,28 @@ final class ZoneSyncFacts
                 continue;
             }
             $hit = $r['attemptId'] === null ? [] : ($journal[$r['attemptId'] . '|' . $r['serverId']] ?? []);
-            $known = count($hit) === 1;
+            $ref = match (true) {
+                $hit === [] => 'missing',
+                count($hit) > 1 => 'ambiguous',
+                $hit[0]['zoneId'] !== $r['zoneId'] || $hit[0]['runId'] !== $r['runKey'] => 'contradicting',
+                default => 'ok',
+            };
+            $known = $ref === 'ok';
             $conflicts[] = [
                 'refId' => $r['id'], 'serverId' => $r['serverId'], 'zoneId' => $r['zoneId'], 'sameZone' => $r['zoneId'] === $raw['zoneId'],
                 'attemptId' => $r['attemptId'], 'runKey' => $r['runKey'], 'orderCertain' => $r['orderCertain'],
                 'decision' => $r['decision'], 'code' => $r['code'],
-                'newSerial' => $known ? $hit[0]['soaSerial'] : null, 'newSerialKnown' => $known,
+                'newSerial' => $known ? $hit[0]['soaSerial'] : null, 'newSerialKnown' => $known, 'journalRef' => $ref,
                 'fileSerial' => $r['fileSerial'], 'servedSerial' => $r['servedSerial'], 'recordedAt' => $r['recordedAt'],
             ];
         }
 
-        // B1: Referenzlücken je Server (ohne Aufhebung durch administrative Referenzen)
+        // B1: Referenzlücken je Server (ohne Aufhebung durch administrative Referenzen); zoneId/sameZone kennzeichnen
+        // Lücken aus früheren Zonen-IDs desselben normalisierten Namens (intern)
+        $gap = static fn (int $serverId, string $kind, ?int $runKey, ?int $attemptId, ?int $refId, ?string $at, ?int $zoneId): array => [
+            'serverId' => $serverId, 'kind' => $kind, 'runKey' => $runKey, 'attemptId' => $attemptId, 'refId' => $refId, 'at' => $at,
+            'zoneId' => $zoneId, 'sameZone' => $zoneId === $raw['zoneId'],
+        ];
         $gaps = [];
         $adminRefIds = [];
         if ($epoch !== null) {
@@ -162,8 +194,7 @@ final class ZoneSyncFacts
                 $key = $j['runId'] . '|' . $j['serverId'];
                 if ($j['zoneProtocol'] === 'as2' && $j['runId'] > $epoch['runKey'] && !isset($markers[$j['runId']]) && !isset($seen[$key])) {
                     $seen[$key] = true;
-                    $gaps[] = ['serverId' => $j['serverId'], 'kind' => 'fallback_run', 'runKey' => $j['runId'], 'attemptId' => $j['attemptId'],
-                        'refId' => null, 'at' => null];
+                    $gaps[] = $gap($j['serverId'], 'fallback_run', $j['runId'], $j['attemptId'], null, null, $j['zoneId']);
                 }
             }
         }
@@ -187,18 +218,16 @@ final class ZoneSyncFacts
                 $kind = 'uncertain_order';
             }
             if ($kind !== null) {
-                $gaps[] = ['serverId' => $r['serverId'], 'kind' => $kind, 'runKey' => $r['runKey'], 'attemptId' => $r['attemptId'],
-                    'refId' => $r['id'], 'at' => $r['recordedAt']];
+                $gaps[] = $gap($r['serverId'], $kind, $r['runKey'], $r['attemptId'], $r['id'], $r['recordedAt'], $r['zoneId']);
             }
         }
-        foreach ($verification as $v) {
+        foreach (array_merge($verification, $nameVerification) as $v) {
             if ($v['mirrorRefId'] === null && $epoch !== null && strcmp($v['lastObservedAt'], $epoch['recordedAt']) > 0) {
-                $gaps[] = ['serverId' => $v['serverId'], 'kind' => 'unmirrored_observation', 'runKey' => $v['lastRunId'], 'attemptId' => null,
-                    'refId' => null, 'at' => $v['lastObservedAt']];
+                $gaps[] = $gap($v['serverId'], 'unmirrored_observation', $v['lastRunId'], null, null, $v['lastObservedAt'], $v['zoneId']);
             }
         }
-        usort($gaps, static fn (array $a, array $b): int => [$a['serverId'], $a['kind'], $a['refId'] ?? 0, $a['runKey'] ?? 0]
-            <=> [$b['serverId'], $b['kind'], $b['refId'] ?? 0, $b['runKey'] ?? 0]);
+        usort($gaps, static fn (array $a, array $b): int => [$a['serverId'], $a['kind'], $a['refId'] ?? 0, $a['runKey'] ?? 0, $a['zoneId'] ?? 0]
+            <=> [$b['serverId'], $b['kind'], $b['refId'] ?? 0, $b['runKey'] ?? 0, $b['zoneId'] ?? 0]);
 
         // B2: Treffer je Server (nur registrierte Versuche der zone_id)
         $registered = [];
@@ -230,7 +259,7 @@ final class ZoneSyncFacts
         }
 
         return ['runs' => $runs, 'verification' => $verification, 'conflicts' => $conflicts, 'referenceGaps' => $gaps,
-            'adminRefIds' => $adminRefIds, 'matches' => $matches];
+            'adminRefIds' => $adminRefIds, 'matches' => $matches, 'nameVerification' => $nameVerification];
     }
 
     /** Vollständige Darstellung (Tests, Vektoren H3c2); INTERN */

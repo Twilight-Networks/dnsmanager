@@ -162,6 +162,29 @@ final class ServerVerificationStore
     }
 
     /**
+     * H3c1 (Review PR #115, R2): Beobachtungen FRÜHERER Zonen-IDs desselben normalisierten Namens wie die aktuelle Zone
+     * $zoneId (gelöschte Vorgänger; Grundlage der Referenzlückenregel des SerialReferenceReader über rowsForName()). Nur als
+     * interne, namensbezogene Fakten – nie als aktuelle Beobachtung der Zone. Nicht sperrend; Berechtigung auf die aktuelle
+     * Zone (z.id) in derselben Anweisung; Zeilen der aktuellen Zonen-ID liefert ausschließlich readForZone().
+     *
+     * @param array{sql: string, params: array<int, int>} $access
+     * @return list<array<string, mixed>> geordnet nach zone_id, server_id
+     */
+    public function readHistoricForName(int $zoneId, array $access): array
+    {
+        [$sql, $params] = self::accessParts($access);
+        $cols = implode(', ', array_map(static fn (string $c): string => "v.$c", self::SYNC_COLUMNS));
+        $stmt = $this->pdo->prepare("SELECT $cols FROM zones z JOIN zone_server_verification v"
+            . " ON LOWER(TRIM(TRAILING '.' FROM v.zone_name)) = LOWER(TRIM(TRAILING '.' FROM z.name)) AND v.zone_id <> z.id"
+            . " WHERE z.id = ? AND ($sql) ORDER BY v.zone_id, v.server_id");
+        $stmt->execute(array_merge([$zoneId], $params));
+        $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+        $stmt->closeCursor();
+
+        return $rows;
+    }
+
+    /**
      * @param array<string, mixed> $access
      * @return array{0: string, 1: list<int>}
      */

@@ -39,7 +39,7 @@ function methods(string $src): array
 
 $newFiles = ["$P/PublishHistoryReadService.php", "$P/ZoneSyncReadService.php", "$P/ZoneSyncFacts.php", "$H/PublicationHistorySource.php"];
 $storeMethods = [
-    ["$P/ServerVerificationStore.php", 'readForZone'], ["$P/SerialReferenceStore.php", 'syncRowsForZone'],
+    ["$P/ServerVerificationStore.php", 'readForZone'], ["$P/ServerVerificationStore.php", 'readHistoricForName'], ["$P/SerialReferenceStore.php", 'syncRowsForZone'],
     ["$P/PublishJournalReader.php", 'aliveRuns'], ["$P/PublishJournalReader.php", 'reactivationsForZone'],
     ["$H/ZoneSnapshotReader.php", 'readInSnapshot'],
 ];
@@ -109,7 +109,7 @@ foreach (methods($read("$P/ZoneSyncReadService.php")) as $name => $body) {
 }
 T::eq([], $missing, 'SS04', 'jede Datenabfrage der neuen Services mit Berechtigung in derselben Anweisung (Ausnahmen: ' . implode(', ', array_keys($exempt)) . ')');
 $storeAcc = [];
-foreach (array_slice($storeMethods, 0, 5) as [$f, $m]) {
+foreach ($storeMethods as [$f, $m]) {
     if ($m === 'aliveRuns') {
         continue;
     }

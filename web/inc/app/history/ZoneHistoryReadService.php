@@ -80,6 +80,13 @@ final class ZoneHistoryReadService implements HistoryEventSource
         ?ReadSnapshot $snapshot = null,
         private readonly ?PublicationHistorySource $publications = null
     ) {
+        // E180 (Review PR #115, R1): Lesesicht und Veröffentlichungsquelle müssen zu derselben Verbindung gehören
+        if ($snapshot !== null && !$snapshot->usesConnection($pdo)) {
+            throw new InvalidArgumentException('Lesesicht gehört zu einer anderen Verbindung.');
+        }
+        if ($publications !== null && !$publications->usesConnection($pdo)) {
+            throw new InvalidArgumentException('Veröffentlichungsquelle gehört zu einer anderen Verbindung.');
+        }
         $this->snapshot = $snapshot ?? new ReadSnapshot($pdo);
     }
 

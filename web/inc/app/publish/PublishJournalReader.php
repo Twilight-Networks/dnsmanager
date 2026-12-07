@@ -29,6 +29,12 @@ final class PublishJournalReader
     {
     }
 
+    /** Gehört dieser Leser zur angegebenen Verbindung? (H3c1, Review PR #115 R1: Verbindungsidentität der Lesesicht) */
+    public function usesConnection(PDO $pdo): bool
+    {
+        return $this->pdo === $pdo;
+    }
+
     /** Reine Lebendigkeitsregel (J5/E73) */
     public static function isAlive(string $status, int $connectionId, mixed $runLockHolder, mixed $mainLockHolder): bool
     {

@@ -2045,9 +2045,9 @@ ohne Serial-Gleichheit, B2) und Z5 vor Z4 (leere Zielmenge ohne Versuch, B4).
 - **B2 – Priorität T13a vor T13:** Ein Hash-Treffer ohne Serial-Übereinstimmung wird nicht durch „K leer“ abgefangen; die
   Fakten (`hashMatches` neben `candidates`) stellt H3c1 bereit, Auswertung und Vektor folgen mit H3c2.
 - **B3 – Historische Konfliktreferenzen:** Für KR2 stehen die neue Serial des konfliktbehafteten Versuchs (über den
-  Journal-Bezug `attempt_id` × `server_id`, auch für frühere Zonen-IDs desselben normalisierten Namens) sowie dessen
-  Datei- und ausgelieferte Serial intern bereit; fehlt der Bezug oder ist er nicht eindeutig, ist die neue Serial `null`
-  (keine Auflösung). Keine Offenlegung früherer Zonen-IDs, Versuche oder interner Fakten gegenüber zoneadmins.
+  Journal-Bezug `attempt_id` × `server_id` mit übereinstimmender Zonen- und Lauf-ID, auch für frühere Zonen-IDs
+  desselben normalisierten Namens) sowie dessen Datei- und ausgelieferte Serial intern bereit; fehlt der Bezug, ist er
+  mehrdeutig oder widersprüchlich, ist die neue Serial `null` (keine Auflösung; Review PR #115, R3). Keine Offenlegung früherer Zonen-IDs, Versuche oder interner Fakten gegenüber zoneadmins.
 - **B4 – Leere Zielmenge:** `unknown`/`no_targets` auch ohne jeden Versuch; Z5 vor Z4.
 
 ### H3c1 – umgesetzte Bausteine
@@ -2058,7 +2058,7 @@ ohne Serial-Gleichheit, B2) und Z5 vor Z4 (leere Zielmenge ohne Versuch, B4).
 | `ZoneSyncReadService` (neu, intern) | nur `getZoneSyncFacts(Actor, zoneId)`: alle Fakten in einer Lesesicht |
 | `ZoneSyncFacts` (neu, intern) | unveränderliche Fakten und rein abgeleitete Faktenteile (Laufmerkmale, M_t, Konflikte, Referenzlücken, Treffer) – keine Zustandsableitung |
 | `PublicationHistorySource` (neu, `web/inc/app/history/`) | interne Schnittstelle: die History-Lesepfade kennen das Journal nicht (R11) |
-| `ServerVerificationStore::readForZone()` | Beobachtungen der Zone, feste Spalten, Berechtigung in der Anweisung (E178; einziger Leser bleibt) |
+| `ServerVerificationStore::readForZone()`, `readHistoricForName()` | Beobachtungen der Zone bzw. (R2) früherer Zonen-IDs desselben normalisierten Namens als interne Namensfakten, feste Spalten, Berechtigung auf die aktuelle Zone in der Anweisung (E178; einziger Leser bleibt) |
 | `SerialReferenceStore::syncRowsForZone()` | alle Referenzzeilen des normalisierten Namens (auch frühere Zonen-IDs, ungeordnete Zeilen ohne Werte, Verlust, offene intents, Admin), feste Spalten `SYNC_COLUMNS`, Berechtigung in der Anweisung (R4) |
 | `PublishJournalReader::aliveRuns()`, `reactivationsForZone()` | gebündelte J5-Lebendigkeit (E181); Reaktivierungen der zugewiesenen Server (E70) mit Berechtigung |
 | `ZoneSnapshotReader::readInSnapshot()` | aktueller Inhalt nicht sperrend in der Lesesicht, gleiche Spalten und `fromRows` wie `lockAndRead()` (Z3) |
@@ -2101,14 +2101,50 @@ kleinsten Beobachtungsschlüssel der zugewiesenen Server (T7). Nicht aus Adapter
 **Grenzen:** Die Lebendigkeit ist der Live-Sperrzustand zum Lesezeitpunkt (ein nach Beginn der Lesesicht beendeter Lauf
 gilt als nicht lebendig, konservativ `unknown`); die Ableitung ist eine Lese-Sicht, H4 prüft unter Sperren erneut.
 
+**Nachbesserungen aus dem Review von PR #115 (R1–R6):**
+- **R1 – Verbindungsidentität (E180):** `PublishHistoryReadService` weist im Konstruktor eine Lesesicht oder einen
+  `PublishJournalReader` einer anderen Verbindung ab (`InvalidArgumentException`); ebenso `ZoneHistoryReadService` für
+  Lesesicht und `PublicationHistorySource` (Revisionspfad). `ZoneSyncReadService` prüft seine Lesesicht bereits; Quellen
+  der Ereignisliste prüfen zur Laufzeit `assertActiveOn()`.
+- **R2 – Historische Beobachtungen:** `ServerVerificationStore::readHistoricForName()` liefert Beobachtungen früherer
+  Zonen-IDs desselben normalisierten Namens (nie der aktuellen Zone), Berechtigung auf die aktuelle Zone in derselben
+  Anweisung. Sie stehen nur als interne Namensfakten in `nameVerification` (mit `mirrorRefId`) und begründen, wenn sie
+  nach der Epoche nicht gespiegelt sind, die Lücke `unmirrored_observation` mit `zoneId`/`sameZone = false` – analog zur
+  Referenzlückenregel des `SerialReferenceReader` (`rowsForName()`). Sie sind nie aktuelle Beobachtung O_t und gehen
+  nicht in `matches` ein. Serial-Auswahl und Ablöseregeln unverändert.
+- **R3 – Journal-Bezug:** `newSerialKnown` nur, wenn genau eine Zielzeile zu `attempt_id` × `server_id` des
+  normalisierten Namens existiert und ihre Zonen-ID und Lauf-ID mit der Referenz übereinstimmen; sonst `newSerial = null`
+  mit `journalRef` = `missing` | `ambiguous` | `contradicting`. Keine Konfliktauflösung (H3c2).
+- **R4 – Laufmarken ohne Epoche:** `runMarkers` enthält alle AS5-Laufmarken unabhängig von der Epoche; eine fehlende
+  Epoche wird nicht mit fehlenden Laufmarken gleichgesetzt (`as5Marker` bleibt, Lage `none`).
+- **R5 – Admin-Zonenfilter ohne Versuch:** bewertet, nicht umgesetzt (offene Entscheidung, siehe unten).
+- **R6 – Beobachtung in `INNODB_TRX`:** Ursache bestimmt. Die Informationstabellen `INNODB_TRX`, `INNODB_LOCKS` und
+  `INNODB_LOCK_WAITS` werden aus einem gemeinsamen Zwischenspeicher gelesen, der nur aufgefrischt wird, wenn er älter als
+  0,1 s ist. Fragt eine andere Verbindung eine dieser Tabellen ab, während eine Read-only-Lesesicht offen ist, enthält der
+  Speicher deren Eintrag (`trx_id 0`, read-only, ohne Sperren); Abfragen innerhalb von 0,1 s danach – auch nach dem
+  `COMMIT` – zeigen ihn weiter an, bei ununterbrochener Folge solcher Abfragen dauerhaft. Gemessen über eine getrennte
+  Verbindung: keine offene Transaktion (`@@in_transaction` = 0), keine Sperren, keine gehaltene Read View (History List
+  Length fällt auf 0). Kein Fehler der Anwendung; als Messeffekt der Informationstabellen reproduziert (Test SC06,
+  anwendungsunabhängig). SC01/SC05 prüfen wieder streng über `INNODB_TRX` (selbst und fremd), mit mehr als 0,1 s Abstand.
+
+**Offene Entscheidung R5 (nicht umgesetzt):** Ein Zonen-Publish-Lauf ohne registrierten Versuch (Generierungsfehler,
+Abbruch vor J2) trägt `requested_zone_id`. Technisch möglich: Für **admin** und **nur** beim reinen Zonenfilter (ohne
+Ergebnis- und Serverfilter) trifft ein Lauf auch über `pr.kind = 'zone' AND pr.requested_zone_id = ?`
+(`EXISTS`-Bedingung auf Versuche ODER angefragte Zone); Ergebnis- und Serverfilter bleiben an registrierte Versuche
+gebunden; zoneadmins unverändert (Sichtbarkeit nur über sichtbare Versuche). Folgen: Die Laufzeile hätte leere `zones`;
+für admin sollte dann `requestedZoneId` in der Zeile erscheinen (bisher nur im Detail); gelöschte Zonen bleiben über die
+ID filterbar. Freigabe erforderlich (Vertragsänderung der Filtersemantik E184).
+
 **Tests (H3c1):** `tests/history/h3c1_test.php` unter RR und RC mit Daten aus dem echten `PublishService` und dem
 Ersatz-Agenten (legacy/observe): PA Berechtigung und Informationsabfluss (Liste, Detail, Revisionen, Filteroptionen,
 kombinierte Filter, DynDNS, Fehlertexte, gelöschte Zone, Entzug, Referenzen, D3), PE gemeinsame Ereignisliste
 (Seitengrößen, Ties beider Ränge mit überlappenden IDs, Kategorien, laufender Lauf nach J5), SF Fakten (Berechtigung der
 Lesemethoden, Drift, M_t, ungeordnete Beobachtung ohne Werte, Verlust trotz Admin-Referenz, Cleanup, Reaktivierung,
-B1 Epoche/Laufmarken/Rückfall, B2 Treffer, B3 historische Konfliktreferenzen), SC Lesekonsistenz (nebenläufiger Publish
-während der Lesesicht ohne Lock-Wait, Liste und Detail, Lesesicht-Vertrag); `h3c1_static_test.php` (SS01–SS11) und
-`h3c1_mutation_test.sh` (MC01–MC24).
+B1 Epoche/Laufmarken/Rückfall, B2 Treffer, B3 historische Konfliktreferenzen; Review: SF08e Laufmarken ohne Epoche,
+SF09d widersprüchliche Journal-Bezüge, SF09e/SF09f historische nicht gespiegelte Beobachtung), SC Lesekonsistenz
+(nebenläufiger Publish während der Lesesicht ohne Lock-Wait, Liste und Detail, Lesesicht-Vertrag; Review: SC04f–SC04j
+Verbindungsidentität, SC06 Zwischenspeicher der Informationstabellen); `h3c1_static_test.php` (SS01–SS11) und
+`h3c1_mutation_test.sh` (MC01–MC32).
 
 ## 6. Atomare History-Erfassung
 
@@ -2622,6 +2658,7 @@ Generators für `render_hash`; Entfernung der ungenutzten Tabelle `deployments` 
 
 | Datum | Änderung |
 |---|---|
+| 07.12.2026 | Review PR #115: R1 Verbindungsidentität (Publish History, Journal-Leser, Revisionspfad); R2 historische Beobachtungen früherer Zonen-IDs als interne Namensfakten (`readHistoricForName`, `nameVerification`); R3 Journal-Bezug mit Zonen- und Lauf-ID (`journalRef`); R4 Laufmarken unabhängig von der Epoche; R5 als offene Entscheidung bewertet; R6 Ursache des `INNODB_TRX`-Eintrags (Zwischenspeicher der Informationstabellen) bestimmt; Tests SF08e, SF09d–f, SC04f–j, SC06, Mutationsproben MC25–MC32 (Abschnitt 5o) |
 | 06.12.2026 | H3c1 umgesetzt: Abschnitt 5o (bestätigte Grundlagen A1/A6/A7, Ziel- und Zonenmatrix mit T13c/T13d, KR, P-Vertrag, Vektoren SZ-A1a–g, D1–D3, Ergänzungen B1–B4; Publish History als Quelle Rang 1, Faktenleser, gekapselte Lesemethoden, Tests); Abschnitt 5n (Verweis), 0, 16, 17, 18 und Register (E169–E178/E181, A1/A6/A7, KR, D1–D3, B1–B4, E179, E182, E184, E186) nachgeführt; H3c2 nicht freigegeben |
 | 06.12.2026 | Review PR #114: B1 – Audit-`seq` für zoneadmins nur über sichtbare Ereignisse; B2 – feste Tokenlänge versiegelter Verweise und Cursor (`sodium_pad`); B3 – interner Quellenvertrag mit geprüfter Lesesicht derselben Verbindung; Tests HA22/HA23, RA07, RP13–RP19, HC-I07–HC-I12, Mutationsproben MH18–MH23 |
 | 06.12.2026 | H3b umgesetzt: Abschnitt 5n (History Read Services: Sichtbarkeit, versiegelte Referenzen, Lesesicht, Keyset, Filter, Zeitvertrag, Rückgabeverträge, Tests); Register E179, E180, E182–E186 (H3b-Anteil freigegeben), E169–E178 und E181 als vorgesehen und nicht freigegeben (H3c); Abschnitte 0, 16, 17 und 18 nachgeführt |

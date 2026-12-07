@@ -1,6 +1,6 @@
 #!/bin/bash
 # Datei: tests/history/h3c1_mutation_test.sh
-# Zweck: H3c1 – Mutationsproben MC01–MC24 für die sicherheits- und fachrelevanten Regeln der Publish History und des
+# Zweck: H3c1 – Mutationsproben MC01–MC32 für die sicherheits- und fachrelevanten Regeln der Publish History und des
 #        Faktenlesers. Jede Probe ändert genau eine Stelle einer Kopie der Anwendung (exakter Textersatz, sonst Abbruch)
 #        und muss von der angegebenen Suite erkannt werden (Exitcode ≠ 0). Grundlage ist ein grüner Lauf der Suiten auf
 #        der unveränderten Kopie.
@@ -75,13 +75,33 @@ mutate MC11 web/inc/app/publish/SerialReferenceStore.php "' USING ascii) COLLATE
 mutate MC12 "$F" "'newSerial' => \$known ? \$hit[0]['soaSerial'] : null, 'newSerialKnown' => \$known," \
     "'newSerial' => \$known ? \$hit[0]['soaSerial'] : \$r['fileSerial'], 'newSerialKnown' => true," db:SF \
     'B3: nicht bestimmbarer Journal-Bezug als bekannt (unbegründete Auflösung)'
+mutate MC27 "$F" " || \$hit[0]['runId'] !== \$r['runKey'] => 'contradicting'," " => 'contradicting'," db:SF \
+    'R3: Lauf-ID des Journal-Bezugs nicht geprüft'
+mutate MC28 "$F" "\$hit[0]['zoneId'] !== \$r['zoneId'] || \$hit[0]['runId']" "\$hit[0]['runId']" db:SF \
+    'R3: Zonen-ID des Journal-Bezugs nicht geprüft'
 mutate MC13 "$F" "} elseif (\$r['source'] === 'loss') {" \
     "} elseif (\$r['source'] === 'loss' && !in_array(\$r['serverId'], array_column(array_filter(\$raw['serialRefs'], static fn (array \$x): bool => \$x['source'] === 'admin'), 'serverId'), true)) {" \
     db:SF 'B1: administrative Referenz hebt Verlust auf'
 mutate MC14 web/inc/app/publish/SerialReferenceStore.php "\" WHERE z.id = ? AND (\$sql) ORDER BY r.id\"" \
     "\" WHERE z.id = ? AND (\$sql) AND (r.order_certain = 1 OR r.file_serial IS NOT NULL OR r.served_serial IS NOT NULL) ORDER BY r.id\"" db:SF \
     'ungeordnete Beobachtungen ohne Werte entfallen'
-mutate MC15 "$S" "\$store->runMarkers(\$epoch['runKey'] - 1)" "\$store->runMarkers(\$epoch['runKey'])" db:SF 'B1: Laufmarke des Epochenlaufs fehlt'
+mutate MC15 "$S" "\$runMarkers = array_keys(\$store->runMarkers(0));" "\$runMarkers = array_keys(\$store->runMarkers(\$epoch['runKey'] ?? 0));" db:SF \
+    'B1: Laufmarke des Epochenlaufs fehlt'
+mutate MC25 "$S" "\$runMarkers = array_keys(\$store->runMarkers(0));" "\$runMarkers = \$epoch === null ? [] : array_keys(\$store->runMarkers(0));" db:SF \
+    'R4: Laufmarken bei fehlender Epoche verworfen'
+mutate MC26 "$S" "\$nameVerification = array_map(\$obsRow, \$zsv->readHistoricForName(\$zoneId, \$acc));" "\$nameVerification = [];" db:SF \
+    'R2: Beobachtungen früherer Zonen-IDs fehlen'
+mutate MC29 "$P" "        if (\$snapshot !== null && !\$snapshot->usesConnection(\$pdo)) {
+            throw new InvalidArgumentException('Lesesicht gehört zu einer anderen Verbindung.');
+        }
+        if (\$journal" "        if (\$journal" db:SC 'R1: fremde Lesesicht in der Publish History angenommen'
+mutate MC30 "$P" "        if (\$journal !== null && !\$journal->usesConnection(\$pdo)) {" "        if (false) {" db:SC \
+    'R1: Journal-Leser einer fremden Verbindung angenommen'
+mutate MC31 web/inc/app/publish/ServerVerificationStore.php "\" ON LOWER(TRIM(TRAILING '.' FROM v.zone_name)) = LOWER(TRIM(TRAILING '.' FROM z.name)) AND v.zone_id <> z.id\"" \
+    "\" ON LOWER(TRIM(TRAILING '.' FROM v.zone_name)) = LOWER(TRIM(TRAILING '.' FROM z.name))\"" db:SF \
+    'R2: aktuelle Zone zusätzlich als historische Beobachtung (Vermischung)'
+mutate MC32 web/inc/app/history/ZoneHistoryReadService.php "        if (\$publications !== null && !\$publications->usesConnection(\$pdo)) {" "        if (false) {" db:SC \
+    'R1: Veröffentlichungsquelle einer fremden Verbindung im Revisionspfad angenommen'
 mutate MC16 "$F" "return \$runId < \$epoch['runKey'] ? 'before'" "return \$runId <= \$epoch['runKey'] ? 'before'" db:SF 'B1: Lauf an der Epochengrenze als vor der Epoche'
 mutate MC17 web/inc/app/publish/PublishJournalReader.php "\$locks[\"r\$i\"], \$locks['m'])" "\$locks[\"r\$i\"], \$locks[\"r\$i\"])" db:PE \
     'J5: Lebendigkeit ohne Publish-Lock'

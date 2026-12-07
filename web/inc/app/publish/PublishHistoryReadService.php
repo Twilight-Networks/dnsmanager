@@ -85,6 +85,15 @@ final class PublishHistoryReadService implements HistoryEventSource, Publication
         ?ReadSnapshot $snapshot = null,
         ?PublishJournalReader $journal = null
     ) {
+        // E180 (Review PR #115, R1): Lesesicht und Journal-Leser müssen zur Verbindung dieses Dienstes gehören – sonst
+        // lägen Laufzeile, Versuche und Lebendigkeit in verschiedenen Lesesichten (auch in getPublishRun und
+        // listAttemptsForRevision mit eigener Lesesicht).
+        if ($snapshot !== null && !$snapshot->usesConnection($pdo)) {
+            throw new InvalidArgumentException('Lesesicht gehört zu einer anderen Verbindung.');
+        }
+        if ($journal !== null && !$journal->usesConnection($pdo)) {
+            throw new InvalidArgumentException('Journal-Leser gehört zu einer anderen Verbindung.');
+        }
         $this->snapshot = $snapshot ?? new ReadSnapshot($pdo);
         $this->journal = $journal ?? new PublishJournalReader($pdo);
     }
@@ -94,6 +103,12 @@ final class PublishHistoryReadService implements HistoryEventSource, Publication
     public function rank(): int
     {
         return HistoryCursor::RANK_PUBLISH_RUN;
+    }
+
+    /** Gehört dieser Dienst zur angegebenen Verbindung? (PublicationHistorySource, R1) */
+    public function usesConnection(PDO $pdo): bool
+    {
+        return $this->pdo === $pdo;
     }
 
     public function operations(Actor $actor): array

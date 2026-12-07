@@ -16,6 +16,9 @@ require_once __DIR__ . '/ReadSnapshot.php';
 
 interface PublicationHistorySource
 {
+    /** Gehört die Quelle zur angegebenen Verbindung? (E180, Review PR #115 R1) */
+    public function usesConnection(PDO $pdo): bool;
+
     /**
      * Veröffentlichungsversuche einer Revision (revision_basis = head), rollenbezogen und berechtigungskonform.
      *

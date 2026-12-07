@@ -134,8 +134,11 @@ final class ZoneSyncReadService
                 . ' WHERE z.id = ? AND ' . $acc['sql'] . ' ORDER BY a.id, t.server_id', array_merge([$zoneId], $acc['params'])));
             $s->phase('targets');
 
-            // verification: gekapselter Leser (E87/E178)
-            $verification = array_map(static fn (array $v): array => [
+            // verification: gekapselter Leser (E87/E178); nur die aktuelle zone_id ist aktuelle Beobachtung O_t.
+            // nameVerification (Review PR #115, R2): Beobachtungen früherer Zonen-IDs desselben normalisierten Namens – nur
+            // interne Namensfakten (Referenzlücken), nie Beobachtung der aktuellen Zone
+            $obsRow = static fn (array $v): array => [
+                'zoneId' => (int)$v['zone_id'],
                 'serverId' => (int)$v['server_id'], 'serverName' => (string)$v['server_name'], 'lastState' => (string)$v['last_state'],
                 'lastReason' => $v['last_reason'], 'lastMethod' => (string)$v['last_method'],
                 'lastServedSerial' => self::intOrNull($v['last_served_serial']), 'lastFileSerial' => self::intOrNull($v['last_file_serial']),
@@ -143,7 +146,10 @@ final class ZoneSyncReadService
                 'lastAttemptId' => self::intOrNull($v['last_attempt_id']), 'lastObservedAt' => HistoryTime::normalize((string)$v['last_observed_at']),
                 'verifiedSerial' => self::intOrNull($v['verified_serial']), 'verifiedFileHash' => $v['verified_file_hash'],
                 'verifiedRunId' => self::intOrNull($v['verified_run_id']), 'verifiedAt' => self::ts($v['verified_at']),
-            ], (new ServerVerificationStore($this->pdo))->readForZone($zoneId, $acc));
+            ];
+            $zsv = new ServerVerificationStore($this->pdo);
+            $verification = array_map($obsRow, $zsv->readForZone($zoneId, $acc));
+            $nameVerification = array_map($obsRow, $zsv->readHistoricForName($zoneId, $acc));
             $s->phase('verification');
 
             // serial_refs: gekapselter Leser (R4/E178), Epoche und Laufmarken (installationsweit)
@@ -158,7 +164,8 @@ final class ZoneSyncReadService
             ], $store->syncRowsForZone($zoneId, $acc));
             $e = $store->epoch();
             $epoch = $e === null ? null : ['id' => $e['id'], 'runKey' => $e['run_key'], 'recordedAt' => HistoryTime::normalize($e['recorded_at'])];
-            $runMarkers = $epoch === null ? [] : array_keys($store->runMarkers($epoch['runKey'] - 1));
+            // Review PR #115, R4: alle AS5-Laufmarken unabhängig von der Epoche (fehlende Epoche ≠ fehlende Laufmarken)
+            $runMarkers = array_keys($store->runMarkers(0));
             sort($runMarkers);
             $s->phase('serial_refs');
 
@@ -228,7 +235,7 @@ final class ZoneSyncReadService
             $s->phase('system');
 
             $raw = ['zoneId' => $zoneId, 'epoch' => $epoch, 'runMarkers' => $runMarkers, 'runs' => $runs, 'verification' => $verification,
-                'serialRefs' => $serialRefs, 'nameTargets' => $nameTargets, 'attempts' => $attempts, 'attemptTargets' => $attemptTargets];
+                'nameVerification' => $nameVerification, 'serialRefs' => $serialRefs, 'nameTargets' => $nameTargets, 'attempts' => $attempts, 'attemptTargets' => $attemptTargets];
             $d = ZoneSyncFacts::derive($raw);
 
             return new ZoneSyncFacts(
@@ -256,7 +263,8 @@ final class ZoneSyncReadService
                 $d['adminRefIds'],
                 $d['matches'],
                 $reactivations,
-                $cleanup
+                $cleanup,
+                $d['nameVerification']
             );
         });
     }
