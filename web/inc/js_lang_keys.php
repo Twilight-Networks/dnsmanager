@@ -15,6 +15,12 @@ return [
         'clipboard_failed',
         'clipboard_success',
     ],
+    'js/history.js' => [
+        'history_js_failed',
+        'history_js_loading',
+        'history_js_not_available',
+        'history_js_session',
+    ],
     'js/zone_editor.js' => [
         'for_example',
         'zone_form_master_not_among_selected',

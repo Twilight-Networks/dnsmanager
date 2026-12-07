@@ -48,6 +48,10 @@ function login_user(string $username, string $password): bool
                 // Session-Fixation verhindern
                 session_regenerate_id(true);
 
+                // H3d (E186): Der History-Referenzschlüssel gehört zu genau einer Anmeldung; eine erneute Anmeldung in
+                // derselben PHP-Session (session_regenerate_id behält die Sessiondaten) erbt ihn nicht
+                unset($_SESSION['history_ref_key']);
+
                 // Login erfolgreich: Session-Daten setzen (inkl. Sitzungsgeneration)
                 $_SESSION['user_id'] = $ctx['userId'];
                 $_SESSION['role'] = $ctx['role'];

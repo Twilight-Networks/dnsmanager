@@ -13,6 +13,9 @@
 #   UIG_EXTRA_SQL=<datei> run.sh …              zusätzliches Schema-SQL nach dem Schema des Commits (H2a: alter Code mit neuem Schema)
 #   UIG_FENCE_DOMAIN=<uuid> run.sh …            AS4b: Fencing-Domäne in Testkonfiguration (FENCE_DOMAIN) und Vorlage
 #                                                (system_status.fence_domain) setzen; ohne: Publish fail-closed (AS4b)
+#   UIG_FENCE_DOMAIN=<uuid> run.sh h3d <SHA>     H3d: History-Oberfläche (tests/ui/h3d.php unter RR und RC; Testdaten über die
+#                                                echten Schreibpfade); UIG_H3D_MUTATIONS=1 zusätzlich Mutationsproben MU01–MU12
+#   UIG_H3D_DATA=1 run.sh serve <SHA>           H3d: Testkopie zusätzlich mit den History-Testdaten (Screenshots)
 #
 # Ablauf: eigener GitHub-Klon → git archive des Commits nach /tmp/dnsmgr-uig/app; Konfiguration aus
 # web/config/ui_config-sample.php (isolierte DB dnsmgr_uig_*, eigener DB-Benutzer, Log in Datei, Sprache de);
@@ -25,7 +28,7 @@ H=$(cd "$(dirname "$0")" && pwd)
 T=/tmp/dnsmgr-uig
 OUT_DIR=${OUT_DIR:-/root/dnsmgr-uig-results}
 REPO=${REPO:-https://github.com/Twilight-Networks/dnsmanager.git}
-[[ "$MODE" =~ ^(record|compare|serve|matrix)$ ]] && [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "Aufruf: run.sh record|compare|serve|matrix <40-stelliger Commit-SHA> [basis.json] [ausnahmen.json]"; exit 2; }
+[[ "$MODE" =~ ^(record|compare|serve|matrix|h3d)$ ]] && [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "Aufruf: run.sh record|compare|serve|matrix|h3d <40-stelliger Commit-SHA> [basis.json] [ausnahmen.json]"; exit 2; }
 [ "$MODE" = compare ] && [ ! -f "$BASELINE" ] && { echo "Basisdatei fehlt: $BASELINE"; exit 2; }
 [ "${UIG_CSP_REPORT_ONLY:-0}" = 1 ] && [ "$MODE" != serve ] && { echo "UIG_CSP_REPORT_ONLY nur im Modus serve (Golden-Läufe im CSP-Standardmodus)"; exit 2; }
 CSPM=${UIG_CSP_MODE:-}
@@ -36,7 +39,7 @@ if [ "$CSPM" = report-only ] || { [ -z "$CSPM" ] && [ "${UIG_CSP_REPORT_ONLY:-0}
 
 cleanup() {
   [ -f $T/pids ] && kill $(cat $T/pids) 2>/dev/null
-  mariadb -e "DROP DATABASE IF EXISTS dnsmgr_uig_tpl; DROP DATABASE IF EXISTS dnsmgr_uig_app; DROP USER IF EXISTS 'uigweb'@'localhost'" 2>/dev/null
+  mariadb -e "DROP DATABASE IF EXISTS dnsmgr_uig_tpl; DROP DATABASE IF EXISTS dnsmgr_uig_app; DROP DATABASE IF EXISTS dnsmgr_uig_h3s; DROP USER IF EXISTS 'uigweb'@'localhost'" 2>/dev/null
   cd /; rm -rf $T
 }
 
@@ -128,6 +131,10 @@ if [ "$MODE" = serve ]; then
   # Screenshot-Modus: je Rolle ein PHP-Entwicklungsserver nur auf 127.0.0.1 (Zugriff per SSH-Tunnel), bis $T/stop
   # existiert oder MAX_MINUTES (Standard 30) abgelaufen sind; danach Aufräumen wie üblich.
   php $H/serve_sessions.php || { echo "ABBRUCH: Sessions"; exit 1; }
+  if [ "${UIG_H3D_DATA:-0}" = 1 ]; then
+    # H3d: History-Testdaten über die echten Schreibpfade (nach dem Zurücksetzen und den Anmeldungen, ohne Tests)
+    H3D_SCENARIO_ONLY=1 php $H/h3d.php "$(cd $H/../.. && pwd)" || { echo "ABBRUCH: H3d-Testdaten"; exit 1; }
+  fi
   install -m 644 -o root -g root $H/serve_router.php $T/serve_router.php   # für www-data lesbar (Harness liegt ggf. unter /root)
   install -d -m 755 -o root -g root $T/ui && install -m 644 -o root -g root $H/showcase/* $T/ui/   # U3: Testseiten unter /__ui/
   if [ "${UIG_RECORDS_MATRIX:-0}" = 1 ]; then
@@ -158,6 +165,18 @@ if [ "$MODE" = serve ]; then
   PAT='PHP (Fatal error|Warning|Notice|Deprecated|Parse error)|event=php_error'
   echo "PHP-Meldungen im Log: $(grep -cE "$PAT" $T/app.log)"; grep -E "$PAT" $T/app.log | sed -E 's/^\[[^]]+\] //; s/ time="[^"]+"//' | sort | uniq -c | head -10
   echo "Screenshot-Modus beendet"; exit 0
+fi
+
+if [ "$MODE" = h3d ]; then
+  # H3d (docs/ui/H3D.md): History-Oberfläche unter REPEATABLE READ und READ COMMITTED (Sitzungsisolation der Testkopie);
+  # Testdaten einmal je Lauf, Sicherung in dnsmgr_uig_h3s (beim Aufräumen entfernt). H3D_BASE (optional) = Basis-Commit
+  # für den Umfangsnachweis HG04. UIG_H3D_MUTATIONS=1: Mutationsproben MU01–MU12 auf der Testkopie.
+  [ -f $T/app/web/pages/history.php ] || { echo "ABBRUCH: Commit ohne History-Oberfläche"; exit 1; }
+  rc=0
+  for iso in RR RC; do echo "--- H3d $iso"; H3D_ISO=$iso php $H/h3d.php "$(cd $H/../.. && pwd)" || rc=1; done
+  if [ "${UIG_H3D_MUTATIONS:-0}" = 1 ]; then echo "--- H3d Mutationsproben"; php $H/h3d_mutations.php "$(cd $H/../.. && pwd)" || rc=1; fi
+  echo "Publish-Sperre danach frei: $(mariadb -N -e "SELECT IS_FREE_LOCK('dnsmanager_publish_all')"); Arbeitsverzeichnisse www-data übrig: $(find /tmp -maxdepth 1 -name 'dnsmanager-work-*' -user www-data | wc -l)"
+  exit $rc
 fi
 
 if [ "$MODE" = matrix ]; then

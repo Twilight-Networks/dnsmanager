@@ -1,0 +1,105 @@
+{
+  "_comment": "H3d (docs/ui/H3D.md, H3D-G1): neuer Menüpunkt History (pages/history.php) für admin und zoneadmin auf allen Seiten im Layout. Freigabe nur des Felds contract; der enge Nachweis (nur dieses Linkziel hinzugefügt, Formulare unverändert, nichts entfernt) erfolgt mit contract_diff.php.",
+  "page/admin/dashboard": [
+    "contract"
+  ],
+  "page/admin/dyndns": [
+    "contract"
+  ],
+  "page/admin/dyndns_add": [
+    "contract"
+  ],
+  "page/admin/dyndns_edit1": [
+    "contract"
+  ],
+  "page/admin/records_add": [
+    "contract"
+  ],
+  "page/admin/records_edit3": [
+    "contract"
+  ],
+  "page/admin/records_z1": [
+    "contract"
+  ],
+  "page/admin/records_z2": [
+    "contract"
+  ],
+  "page/admin/records_z3": [
+    "contract"
+  ],
+  "page/admin/servers": [
+    "contract"
+  ],
+  "page/admin/servers_add": [
+    "contract"
+  ],
+  "page/admin/servers_edit2": [
+    "contract"
+  ],
+  "page/admin/system_health": [
+    "contract"
+  ],
+  "page/admin/update": [
+    "contract"
+  ],
+  "page/admin/users": [
+    "contract"
+  ],
+  "page/admin/users_add": [
+    "contract"
+  ],
+  "page/admin/users_edit2": [
+    "contract"
+  ],
+  "page/admin/zones": [
+    "contract"
+  ],
+  "page/admin/zones_add": [
+    "contract"
+  ],
+  "page/admin/zones_edit1": [
+    "contract"
+  ],
+  "page/admin/zones_edit2": [
+    "contract"
+  ],
+  "page/zoneadmin/dashboard": [
+    "contract"
+  ],
+  "page/zoneadmin/records_add": [
+    "contract"
+  ],
+  "page/zoneadmin/records_edit3": [
+    "contract"
+  ],
+  "page/zoneadmin/records_z1": [
+    "contract"
+  ],
+  "page/zoneadmin/records_z2": [
+    "contract"
+  ],
+  "page/zoneadmin/records_z3": [
+    "contract"
+  ],
+  "page/zoneadmin/users": [
+    "contract"
+  ],
+  "page/zoneadmin/users_add": [
+    "contract"
+  ],
+  "page/zoneadmin/users_edit2": [
+    "contract"
+  ],
+  "page/zoneadmin/zones": [
+    "contract"
+  ],
+  "page/zoneadmin/zones_add": [
+    "contract"
+  ],
+  "page/zoneadmin/zones_edit1": [
+    "contract"
+  ],
+  "page/zoneadmin/zones_edit2": [
+    "contract"
+  ]
+}
