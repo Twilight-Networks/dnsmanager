@@ -219,6 +219,38 @@ final class PublishJournalReader
         return $out;
     }
 
+    /**
+     * H3c2 (M12): gebündelte Fassung von reactivationsForZone() für alle berechtigten Zonen (bzw. genau eine) in EINER
+     * Anweisung, mit derselben Berechtigung ($access auf z.id) und derselben Reaktivierungsregel.
+     *
+     * @param array{sql: string, params: array<int, int>} $access
+     * @return array<int, array<int, list<int>>> zone_id => server_id => Änderungsmengen-IDs (aufsteigend)
+     */
+    public function reactivationsForZones(array $access, ?int $zoneId = null): array
+    {
+        $sql = $access['sql'] ?? null;
+        $params = $access['params'] ?? null;
+        if (!is_string($sql) || $sql === '' || !is_array($params) || array_filter($params, static fn ($p): bool => !is_int($p)) !== []) {
+            throw new InvalidArgumentException('Ungültige Berechtigungsbedingung');
+        }
+        $stmt = $this->pdo->prepare(
+            'SELECT z.id AS zone_id, zs.server_id, ae.change_set_id, ae.changes FROM zones z JOIN zone_servers zs ON zs.zone_id = z.id'
+            . " JOIN audit_events ae ON ae.entity_type = 'server' AND ae.entity_id = zs.server_id AND ae.action = 'update'"
+            . " WHERE ($sql)" . ($zoneId === null ? '' : ' AND z.id = ?') . " AND JSON_EXISTS(ae.changes, '$.active')"
+            . ' ORDER BY z.id, zs.server_id, ae.change_set_id'
+        );
+        $stmt->execute(array_merge(array_values($params), $zoneId === null ? [] : [$zoneId]));
+        $out = [];
+        foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+            if (self::isReactivation((string)$row['changes'])) {
+                $out[(int)$row['zone_id']][(int)$row['server_id']][] = (int)$row['change_set_id'];
+            }
+        }
+        $stmt->closeCursor();
+
+        return $out;
+    }
+
     /** Audit-Inhalt einer Serveränderung ist eine Reaktivierung (active false → true) */
     private static function isReactivation(string $changes): bool
     {

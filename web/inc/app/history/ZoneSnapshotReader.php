@@ -117,4 +117,64 @@ final class ZoneSnapshotReader
 
         return ZoneStateSnapshot::fromRows($zone[0], $assignments, $records);
     }
+
+    /**
+     * H3c2 (M12, docs/ARCHITECTURE_HISTORY.md Abschnitt 5p): gebündelte Fassung von readInSnapshot() für alle berechtigten
+     * Zonen (bzw. genau eine, $zoneId) mit genau drei Anweisungen. Gleiche Spalten in derselben Reihenfolge und gleicher
+     * Aufbau (ZoneStateSnapshot::fromRows) wie lockAndRead() und readInSnapshot(); die Zonen-ID (zone_key) wird nur zur
+     * Zuordnung mitgelesen und vor fromRows entfernt. Nicht sperrend, Berechtigung in jeder Anweisung, aktive Lesesicht
+     * derselben Verbindung erforderlich.
+     *
+     * @param array{sql: string, params: array<int, int>} $access
+     * @return array<int, ZoneStateSnapshot> zone_id => Snapshot (nur berechtigte, vorhandene Zonen)
+     *
+     * @throws LogicException ohne aktive Lesesicht derselben Verbindung
+     */
+    public function readManyInSnapshot(array $access, ?int $zoneId, ReadSnapshot $snapshot): array
+    {
+        $snapshot->assertActiveOn($this->pdo);
+        $sql = $access['sql'] ?? null;
+        $params = $access['params'] ?? null;
+        if (!is_string($sql) || $sql === '' || !is_array($params) || array_filter($params, static fn ($p): bool => !is_int($p)) !== []) {
+            throw new InvalidArgumentException('Ungültige Berechtigungsbedingung');
+        }
+        $bind = array_merge(array_values($params), $zoneId === null ? [] : [$zoneId]);
+        $filter = $zoneId === null ? '' : ' AND z.id = ?';
+        $read = function (string $query) use ($bind): array {
+            $stmt = $this->pdo->prepare($query);
+            $i = 1;
+            foreach ($bind as $p) {
+                $stmt->bindValue($i++, $p, PDO::PARAM_INT);
+            }
+            $stmt->execute();
+            $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+            $stmt->closeCursor();
+
+            return $rows;
+        };
+
+        $zones = $read('SELECT z.id AS zone_key, z.name, z.type, z.ttl, z.prefix_length, z.soa_ns, z.soa_mail, z.soa_refresh, z.soa_retry, z.soa_expire,'
+            . " z.soa_minimum FROM zones z WHERE ($sql)$filter ORDER BY z.id");
+        $assignments = $read('SELECT z.id AS zone_key, zs.server_id, zs.is_master FROM zones z JOIN zone_servers zs ON zs.zone_id = z.id'
+            . " WHERE ($sql)$filter ORDER BY z.id, zs.server_id");
+        $records = $read('SELECT z.id AS zone_key, r.name, r.type, r.content, r.ttl, r.server_id FROM zones z JOIN records r ON r.zone_id = z.id'
+            . " WHERE ($sql)$filter ORDER BY z.id, r.id");
+        $group = static function (array $rows): array {
+            $out = [];
+            foreach ($rows as $row) {
+                $key = (int)$row['zone_key'];
+                unset($row['zone_key']);
+                $out[$key][] = $row;
+            }
+            return $out;
+        };
+        $byAssignment = $group($assignments);
+        $byRecord = $group($records);
+        $out = [];
+        foreach ($group($zones) as $key => $zoneRows) {
+            $out[$key] = ZoneStateSnapshot::fromRows($zoneRows[0], $byAssignment[$key] ?? [], $byRecord[$key] ?? []);
+        }
+
+        return $out;
+    }
 }

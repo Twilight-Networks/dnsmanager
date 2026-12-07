@@ -1,6 +1,6 @@
 # DNS Manager – Änderungshistorie, Versionsstände, Discard und Restore: Architektur
 
-Stand: 07.12.2026 · Architektur AP1/H1 (Basis `6e8133c`) · umgesetzt bis Meilenstein H2d (Basis `14a4018`) · AS0 geprüft, AS1 (Agent-Fencing) umgesetzt, AS2a (Serial-Regel, Zustandsprüfung) umgesetzt, AS2b (Nachverifikation, Nachweis der Entfernung) umgesetzt, AS3 (Migration 006) umgesetzt, AS4a (Migration 007, Kompatibilitätsbrücke) umgesetzt, AS4b umgesetzt, AS5 (Serial-Strategie, Migration 008) umgesetzt und in allen Stufen abgenommen, E128 und B-M1-1 umgesetzt, AS6 (gestufte Einführung bis `enforce`) abgenommen 04.12.2026, AS7 (Abschlussdokumentation) · Meilenstein AS (Agent-Sicherheit) mit der Abnahme von AS7 abgeschlossen · H3a (Konzeption) abgeschlossen, H3b (History Read Services) umgesetzt, H3c1 (Faktenleser und Publish History) umgesetzt, H3c2 Phase A (Vertrag und Vektoren) abgeschlossen, Phase B freigegeben
+Stand: 07.12.2026 · Architektur AP1/H1 (Basis `6e8133c`) · umgesetzt bis Meilenstein H2d (Basis `14a4018`) · AS0 geprüft, AS1 (Agent-Fencing) umgesetzt, AS2a (Serial-Regel, Zustandsprüfung) umgesetzt, AS2b (Nachverifikation, Nachweis der Entfernung) umgesetzt, AS3 (Migration 006) umgesetzt, AS4a (Migration 007, Kompatibilitätsbrücke) umgesetzt, AS4b umgesetzt, AS5 (Serial-Strategie, Migration 008) umgesetzt und in allen Stufen abgenommen, E128 und B-M1-1 umgesetzt, AS6 (gestufte Einführung bis `enforce`) abgenommen 04.12.2026, AS7 (Abschlussdokumentation) · Meilenstein AS (Agent-Sicherheit) mit der Abnahme von AS7 abgeschlossen · H3a (Konzeption) abgeschlossen, H3b (History Read Services) umgesetzt, H3c1 (Faktenleser und Publish History) umgesetzt, H3c2 (Synchronisationsevaluator, rollenbezogene Projektion, gebündelte Übersicht) umgesetzt
 
 ## 0. Status und Geltung
 
@@ -22,9 +22,9 @@ Stand: 07.12.2026 · Architektur AP1/H1 (Basis `6e8133c`) · umgesetzt bis Meile
   B-M1-1. Die betriebliche Einführung bis `enforce` auf beiden Agenten der Testinstallation ist mit **AS6** abgenommen
   und mit **AS7** dokumentiert (Abschnitt 5m); damit ist der Meilenstein AS abgeschlossen. Aus H3 ist **H3b**
   umgesetzt (Abschnitt 5n: History Read Services ohne Oberfläche) und **H3c1** (Abschnitt 5o: Faktenleser und Publish
-  History ohne Oberfläche und ohne Zustandsableitung). Für **H3c2** liegt Phase A vor (Abschnitt 5p: präzisierter
-  Vertrag und normative Vektoren, zur Freigabe). Alle übrigen hier beschriebenen Klassen und Abläufe
-  (H3c2–H3f, H4, H4b, H5 und R) existieren im Code noch nicht.
+  History ohne Oberfläche und ohne Zustandsableitung). **H3c2** ist umgesetzt (Abschnitt 5p: Synchronisationsevaluator,
+  rollenbezogene Projektion und gebündelte Übersicht ohne Oberfläche). Alle übrigen hier beschriebenen Klassen und Abläufe
+  (H3d–H3f, H4, H4b, H5 und R) existieren im Code noch nicht.
 - Freigabe: AP1/H1 am 18.11.2026 durch Thomas – Variante C (Hybridmodell aus Audit-Historie, unveränderlichen
   Zonenrevisionen mit Snapshots und separatem Publish-Journal) einschließlich der im H1-Review vereinbarten Korrekturen
   (Abschnitte 8–13) und der Entscheidungen E8, E10 und E17. Zu E15/E16 ist nur die Anforderung festgelegt, 32-Bit-Serials
@@ -1887,9 +1887,8 @@ unverändert.
 weiteren Implementierung: die Architektur des Synchronisationsmodells (E169–E178, E181), die bedingten
 Sicherheitsannahmen A1/A6/A7, die Konfliktauflösung KR1–KR4, die Entscheidungen D1–D3 und die Auflösung von R4.
 **H3c1 (Faktenleser und Publish History) ist freigegeben und umgesetzt** mit den verbindlichen Ergänzungen B1–B4.
-**H3c2 (fachliche Zustandsableitung, `ZoneSyncEvaluator`, `SyncViewPolicy`) ist ausdrücklich nicht freigegeben**; die
-Matrizen unten sind die bestätigte Grundlage, keine Implementierung. Die Vertragspräzisierung und die normativen
-Vektoren von H3c2 (Phase A) stehen in Abschnitt 5p und liegen zur Freigabe vor.
+**H3c2 (fachliche Zustandsableitung, `ZoneSyncEvaluator`, `SyncViewPolicy`)** ist mit der Präzisierung in Abschnitt 5p
+freigegeben und umgesetzt; die Matrizen unten bleiben die bestätigte Grundlage.
 
 ### Sicherheitsannahmen (A1 als bedingte betriebliche Annahme)
 
@@ -2149,13 +2148,13 @@ SF09d widersprüchliche Journal-Bezüge, SF09e/SF09f historische nicht gespiegel
 Verbindungsidentität, SC06 Zwischenspeicher der Informationstabellen); `h3c1_static_test.php` (SS01–SS11) und
 `h3c1_mutation_test.sh` (MC01–MC37; MC33–MC37 zu R5).
 
-## 5p. H3c2 – Vertragspräzisierung und Testvektoren (Phase A, zur Freigabe)
+## 5p. H3c2 – Vertragspräzisierung, Testvektoren und Umsetzung
 
 **Status (07.12.2026):** Phase A des Auftrags H3c2 (Synchronisationsevaluator und rollenbezogene Zustandsprojektion).
 Dieser Abschnitt präzisiert die in Abschnitt 5o bestätigten Matrizen zu einem prüfbaren Vertrag und bindet ihn an die
-normative Vektordatei [`tests/sync_state_vectors.json`](../tests/sync_state_vectors.json). **Noch nicht implementiert**:
-`ZoneSyncEvaluator`, `SyncViewPolicy`, `getZoneSync()`, `listZoneSyncOverview()` und die Lesererweiterungen folgen erst
-nach gesonderter Freigabe (Phase B, gesperrt). Das unabhängige Review von PR #116 (Stand `4d40a59`) hat die Architektur
+normative Vektordatei [`tests/sync_state_vectors.json`](../tests/sync_state_vectors.json). Phase B (Umsetzung von
+`ZoneSyncEvaluator`, `SyncViewPolicy`, `getZoneSync()`, `listZoneSyncOverview()` und der Lesererweiterungen) ist am Ende
+dieses Abschnitts beschrieben. Das unabhängige Review von PR #116 (Stand `4d40a59`) hat die Architektur
 bestätigt; die Nachbesserungen A1–A6 sind unten eingearbeitet (Abschnitt „Nachbesserung nach dem Review“). Mit dem
 zweiten Review sind M1–M16 und A1–A6 bestätigt und Phase B ist nach den abschließenden Präzisierungen B1/B2 (unten)
 freigegeben. Abschnitt 5o,
@@ -2425,6 +2424,56 @@ T11 7, T12 1, T13a 2, T13 2, T13b 1, T13c 14, T13d 4, T13e 14, T14 68, T15 4, T1
 Z6 72, Z7 10, Z8 1, Z9 30, Z10 6, Z11 2, Z12 1. Verbindliche Vektoren: SZ-A1a, SZ-A1b, SZ-A1c (c1/c2), SZ-A1d–g
 (zusätzlich SZ-A1f2/f3, SZ-A1g2), SZ-B1, SZ-B1b–h.
 
+### H3c2 Phase B – umgesetzte Bausteine
+
+**Freigabe (07.12.2026):** Thomas hat nach dem zweiten Review M1–M16, A1–A6 und die Präzisierungen B1/B2 bestätigt und
+Phase B freigegeben; die Vektordatei ist seit Commit `bf01060` eingefroren (SHA-256 oben). Abschnitt 5o und dieser
+Abschnitt sind der verbindliche Vertrag; die Kataloge der Vektordatei sind der Testmaßstab (zur Laufzeit liest die
+Anwendung keine Datei unter `tests/`).
+
+| Baustein | Aufgabe |
+|---|---|
+| `ZoneSyncEvaluator` (neu, `web/inc/app/publish/`) | reine statische Auswertung `evaluate(ZoneSyncFacts): ZoneSyncResult` nach Ziel- und Zonenmatrix (First-Match `TARGET_RULES`/`ZONE_RULES`), P, Rückstände, Hinweise; keine Datenbank, kein I/O, keine Zeit, keine Sitzung; Serial-Vergleiche nur über `SerialNumber::compare()` |
+| `ZoneSyncResult.php` (neu) | unveränderliche Ergebnisobjekte `ZoneSyncResult`, `TargetSyncResult`, `PublishedState`, `SyncResidue` ohne generische Serialisierung; tragen die Anzeigewerte (Namen, Beobachtungszeitpunkte), damit die Projektion die Fakten nicht kennt |
+| `SyncViewPolicy` (neu) | explizite Feldlisten je Rolle, Grund- und Regelkataloge (`RULE_CATALOG`, `PUBLIC_TARGET_REASONS`, `PUBLIC_ZONE_REASONS`, Rückfallgrund), fail-closed-Validierung, versiegelter Laufverweis (`PublishHistoryReadService::REF_RUN`, feste Länge) |
+| `ZoneSyncReadService` (geändert) | gemeinsamer gebündelter Faktenleser `readFacts()` (je Phase eine Anweisung für alle betroffenen Zonen, Lauf-IDs in Blöcken zu `RUN_CHUNK` = 1000); `getZoneSyncFacts()` (H3c1-Vertrag unverändert), neu `getZoneSync()` und `listZoneSyncOverview()` (Sitzungsschlüssel erforderlich, sonst `LogicException`) |
+| Store-Erweiterungen (nur lesend) | `ServerVerificationStore::readForZones()`/`readHistoricForNames()`, `SerialReferenceStore::syncRowsForZones()`, `PublishJournalReader::reactivationsForZones()`, `ZoneSnapshotReader::readManyInSnapshot()`; Berechtigung in jeder Anweisung, feste Spalten, nicht sperrend; die bestehenden Einzelzonenmethoden und alle Schreibpfade sind unverändert |
+| `PublishHistoryReadService` (geändert) | nur `REF_RUN` öffentlich (gleicher Zweck für Laufverweise aus der Zustandsprojektion) |
+
+**Klarstellung beim Umsetzen (keine Vertragsänderung):** Das Monitoring speichert Beobachtungen im aktuellen Code mit
+`last_method = monitoring`, ältere Stände mit `zone_verify`. Abschnitt 5o setzt beide gleich (`zone_verify` ≙
+`monitoring`, ebenso `ZoneSyncFacts::derive()`); die in 5p für das Monitoring genannten Regeln (`fallback_run` bei
+gleichem Schlüssel, A4-Gleichschlüssel, Basis `monitoring_watermark`) gelten daher für beide Werte. Die Vektoren verwenden
+`zone_verify`; die Integrationstests belegen `monitoring` (SI03).
+
+**Tests (H3c2):**
+- `tests/history/h3c2_pure_test.php` (ohne Datenbank): VI Prüfsumme, Vertrag und Kataloge = Konstanten des Codes; VF
+  Faktenkonsistenz aller Vektoren über `derive()`; VE alle 134 Vektoren gegen den Evaluator (Regel, Zustand, Gründe, S_t,
+  P, Rückstände, Hinweise); VP zwölf vollständige Rollenprojektionen einschließlich Schlüsselreihenfolge und versiegeltem
+  Laufverweis; VD Determinismus und Unveränderlichkeit; VX fail-closed; VZ nicht normative Zusatzfälle aus
+  Vektorfakten, die je eine Bedingung von T13e isoliert prüfen (Laufmarke, Lauf- und Zonenbezug, Lage des `agent_check` zu
+  M_t nach ID und Zeitpunkt; die Vektordatei bleibt unverändert); VC Abdeckung aller Regeln.
+- `tests/history/h3c2_test.php` unter RR und RC über den echten `PublishService` und den Ersatz-Agenten: SI Kette
+  (legacy, observe, Monitoring, enforce-Ablehnung, Serial-Konflikt und Auflösung, J5 laufend/unterbrochen, gelöschte und
+  neu angelegte Zone mit paarweisem Konflikt), SA Berechtigung und Informationsschutz, SO Einzel- = Übersichtsauswertung
+  (auch gebündelte Fakten = Einzelfakten im selben Lesestand), SC Lesekonsistenz mit nebenläufigem Publish, Monitoring und
+  Verlustmarke (R6-Abstand), SR gebündelte Store-Methoden, SP gemessene Anweisungszahl (MariaDB-Statusvariable
+  `Questions`) bei 10–105 Zonen, 1–3 Zielen und 1–3 Läufen mit Laufzeit und Speicher.
+- `tests/history/h3c2_static_test.php` SZ01–SZ09 (reiner Evaluator, Projektion ohne Serialisierung, `last_*` und
+  RFC 1982, Zustandsableitung nur im Core, gebündelte Leser, eine Lesesicht und keine Anweisung je Zone, Feldlisten,
+  Vektorintegrität, Umfang mit `H3C2_SCOPE=1`).
+- `tests/history/h3c2_mutation_test.sh` mit `h3c2_mutations.php` (MZ01–MZ41).
+- **Gezielte Anpassungen bestehender H3c1-Prüfungen** (gleiche IDs und Semantik, keine Abschwächung): SS06 erlaubt den
+  Evaluator als einzigen weiteren Core-Abnehmer der Fakten; SS09 prüft statt „kein Evaluator“ nun „Evaluator und
+  Projektion nur als eigene Dateien, keine Zustandsableitung in den H3c1-Lesepfaden“; MC11, MC14, MC19, MC21, MC26 zielen
+  auf die Fundstellen des gebündelten Lesers, MC31 auf die unveränderte Einzelmethode (eindeutig mit der Folgezeile).
+  `H3C1_SCOPE=1` (SS11) gilt wie `H3B_SCOPE=1` nur für den Stand des jeweiligen PR.
+
+**Grenzen:** Die Zahl der Anweisungen ist konstant, solange die Zahl verschiedener referenzierter Läufe unter
+`RUN_CHUNK` liegt (darüber eine Anweisung je 1000 Läufe, nie je Zone). Die Datenmenge wächst linear mit der vollständigen
+Historie (kein Zeitfenster, keine Begrenzung von Nachweisen). Die Einschränkungen aus A4 und die Voraussetzungen A1, A6,
+A7, V1–V4 gelten unverändert; P und die Zustände sind keine Discard-Freigabe (H4 prüft unter Sperren erneut).
+
 ## 6. Atomare History-Erfassung
 
 | ID | Regel |
@@ -2683,6 +2732,11 @@ Vorschau aller betroffenen Zonen und Änderungen, Berechtigung für alle Zonen.
 - **Publish History und Synchronisationsfakten (H3c1, Abschnitt 5o):** zoneadmins sehen Publish-Läufe nur über sichtbare
   Versuche berechtigter, nicht gelöschter Zonen – ohne Laufstatus, Laufergebnis, Cleanup, Agent- und Fehlerdaten, Lauf-
   und Versuchs-IDs oder Korrelation. Die internen Synchronisationsfakten verlassen den Core nicht.
+- **Synchronisationszustand (H3c2, Abschnitt 5p):** `getZoneSync()`/`listZoneSyncOverview()` liefern nur die explizite
+  Projektion der `SyncViewPolicy`: zoneadmins Zustand, öffentlichen Grund, P ohne IDs (Lauf nur als versiegelter
+  Verweis), Ziele und Rückstände ohne Regeln, interne Gründe, Agent-Rohwerte, Lauf-, Versuchs- oder frühere Zonen-IDs;
+  admin zusätzlich die freigegebenen Diagnosefelder; andere Rollen und deaktivierte Konten nichts; gelöschte Zonen nur
+  admin (Z0). Unbekannte Gründe oder unzulässige Kombinationen werden fail-closed zu `unknown`/`verification_pending`.
 
 ## 17. Core-Services (Zuständigkeiten, Entwurf)
 
@@ -2695,7 +2749,9 @@ Vorschau aller betroffenen Zonen und Änderungen, Berechtigung für alle Zonen.
 | `ZoneHistoryReadService` (H3b, umgesetzt) | Änderungsmengen (Quelle der Ereignisliste), Details, Revisionen paginiert, Revision mit Snapshot, Diff, Vergleich beliebiger Revisionen, Abhängigkeiten, Verknüpfungen, Audit-Lesepfad, Filteroptionen (Abschnitt 5n) |
 | `HistoryEventReadService` (H3b, umgesetzt) | gemeinsame Ereignisliste: Lesesicht, Keyset-Paginierung, Zusammenführung der Quellen (Abschnitt 5n) |
 | `PublishHistoryReadService` (H3c1, umgesetzt) | Quelle „Publish-Läufe“ der Ereignisliste, Laufdetails, Veröffentlichungen je Revision, Publish-Filteroptionen (Abschnitt 5o) |
-| `ZoneSyncReadService` (H3c1 Faktenleser umgesetzt; H3c2 nicht freigegeben) | H3c1: interne Synchronisationsfakten (`ZoneSyncFacts`); H3c2: L1–L4, Zonen- und Zielzustände, Rückstände, Gründe über den reinen `ZoneSyncEvaluator` (Abschnitt 5o) |
+| `ZoneSyncReadService` (H3c1/H3c2, umgesetzt) | gemeinsamer gebündelter Faktenleser; intern `getZoneSyncFacts()` (H3c1); `getZoneSync()` und `listZoneSyncOverview()` als Kette Faktenleser → `ZoneSyncEvaluator` → `SyncViewPolicy` in einer Lesesicht (Abschnitt 5p) |
+| `ZoneSyncEvaluator` (H3c2, umgesetzt) | reine Zustandsableitung T1–T16, Z0–Z12, P, Rückstände, Hinweise (Abschnitte 5o, 5p) |
+| `SyncViewPolicy` (H3c2, umgesetzt) | rollenbezogene Projektion mit expliziten Feldlisten, Grundkatalogen und fail-closed-Validierung (Abschnitt 5p) |
 | `ZoneDiscardService` (H4) | `plan()`, `discard(actor, zoneId, expectedHead)` |
 | `ZoneRestoreService` (H5) | `plan()`, `apply()`, Wiederherstellen und neu verteilen |
 
@@ -2726,8 +2782,8 @@ Schnittstellenerweiterungen (additiv, bestehende Ergebnisfelder unverändert):
 
 Reihenfolge: H2a → H2b → H2c (parallel zu H2b möglich) → H2d → AS → H3 → H4 → H4b → H5 → R.
 
-Stand 06.12.2026: H2a–H2d und AS sind abgeschlossen; aus H3 sind H3a (Konzeption) abgeschlossen sowie H3b und H3c1
-umgesetzt. Verbleibende Roadmap unverändert: H3 (H3c2 nach gesonderter Freigabe, H3d–H3f),
+Stand 07.12.2026: H2a–H2d und AS sind abgeschlossen; aus H3 sind H3a (Konzeption) abgeschlossen sowie H3b, H3c1 und
+H3c2 umgesetzt. Verbleibende Roadmap unverändert: H3 (H3d–H3f nach gesonderter Freigabe),
 H4 (Discard), H4b (Gruppen-Discard), H5 (Restore), R (Retention). Hinweis ohne Roadmap-Erweiterung: Die Weboberfläche
 bietet keinen Einzelzonen-Publish (Abschnitt 5m).
 
@@ -2917,10 +2973,10 @@ bietet keinen Einzelzonen-Publish (Abschnitt 5m).
 | E167 | (B-M1-1) Fenster min(Beginn + 6 s, TW − 10 s), Abschnittsfrist für die Wiederholungen, sonst eine Runde | umgesetzt (B-M1-1) |
 | E168 | (B-M1-1) `serial_check.rounds` und `serial_check.elapsed_ms` (additiv) | umgesetzt (B-M1-1) |
 | B-M1-1 | Befund: Während BIND eine große Zone lädt, können Abfragen an unbeteiligte Zonen ausbleiben; AS2a-`zone_sync` kann dann nach E103 Zeile 3 mit `served_state_unknown` ablehnen (fail-closed, Teilverteilung) | behoben (E165–E168, vor AS6) |
-| E169–E178, E181 | (H3c) Synchronisationsmodell L1–L4 nach AS: L2, aktueller L3-Nachweis, letzte Beobachtung vs. positiver Nachweis, Ziel- und Zonenmatrix, P, `unverified` ohne `tracking`, `ZoneSyncEvaluator`, R11 + 2 Dateien, `ServerVerificationStore::readForZone`, `SerialReferenceStore::syncRowsForZone`, `PublishJournalReader::aliveRuns` (Abschnitt 5o) | **als Grundlage bestätigt (06.12.2026)**; H3c1-Anteil umgesetzt (E177, E178, E181, Faktenleser aus E176, L2-Anzeige E169); Evaluator und Matrix (E170, E172–E176) mit H3c2, **nicht freigegeben** |
+| E169–E178, E181 | (H3c) Synchronisationsmodell L1–L4 nach AS: L2, aktueller L3-Nachweis, letzte Beobachtung vs. positiver Nachweis, Ziel- und Zonenmatrix, P, `unverified` ohne `tracking`, `ZoneSyncEvaluator`, R11 + 2 Dateien, `ServerVerificationStore::readForZone`, `SerialReferenceStore::syncRowsForZone`, `PublishJournalReader::aliveRuns` (Abschnitt 5o) | **als Grundlage bestätigt (06.12.2026)**; H3c1-Anteil umgesetzt (E177, E178, E181, Faktenleser aus E176, L2-Anzeige E169); Evaluator und Matrix (E170, E172–E176) mit H3c2 umgesetzt (Abschnitt 5p) |
 | A1, A6, A7 | (H3c) Bedingte Sicherheitsannahmen mit den Ebenen Fakten F1–F4, Schlussfolgerungen S1–S3, Voraussetzungen V1–V4 (Abschnitt 5o) | bestätigt (06.12.2026) |
-| KR1–KR4 | (H3c) Auflösung eines Serial-Konflikts; T13c paarweise, T13d `pre_epoch_evidence`; `reject` kein Konflikt im Sinn von T13c; Vektoren SZ-A1a–g | bestätigt (06.12.2026); Auswertung mit H3c2 |
-| D1 | (H3c) Serial-`would_reject` ⇒ `unknown`/`serial_decision_conflict` bis KR1–KR4 | bestätigt; Umsetzung H3c2 |
+| KR1–KR4 | (H3c) Auflösung eines Serial-Konflikts; T13c paarweise, T13d `pre_epoch_evidence`; `reject` kein Konflikt im Sinn von T13c; Vektoren SZ-A1a–g | bestätigt (06.12.2026); umgesetzt (H3c2, präzisiert in 5p) |
+| D1 | (H3c) Serial-`would_reject` ⇒ `unknown`/`serial_decision_conflict` bis KR1–KR4 | bestätigt; umgesetzt (H3c2) |
 | D2 | (H3c) Nur gespeicherter Beobachtungszeitpunkt (E185), kein numerisches Alter, kein Schwellenhinweis ohne belegte Zeitbasis; Konstante bleibt | bestätigt; H3c1 gibt kein Alter aus |
 | D3 | (H3c) Publish-Ergebniskategorie je Versuch aus gespeichertem `outcome` in der Lesesicht, Filter und Anzeige gleich (`unknown` = NULL oder `abandoned`); Laufstatus J5 und `publish_runs.result` nur admin als eigene Felder | bestätigt, umgesetzt (H3c1, `PublishHistoryReadService`) |
 | B1–B4 | (H3c1-Freigabe) B1 AS5-Laufmarken und Epoche im Faktenvertrag, Admin-Referenz ersetzt keinen Nachweis; B2 T13a vor T13; B3 historische Konfliktreferenzen über den Journal-Bezug, keine unbegründete Auflösung; B4 Z5 vor Z4 | verbindlich; Fakten umgesetzt (H3c1), Auswertung B2/B4 mit H3c2 |
@@ -2931,10 +2987,10 @@ bietet keinen Einzelzonen-Publish (Abschnitt 5m).
 | E184 | (H3) Serverseitige Filter (Zeitraum, Kategorie, Zone, Operation, Akteur, Kanal, Server, Publish-Ergebnis) mit rollenbezogener Anwendung; Seitengröße 50 (1–100). Publish-Läufe: Zone, Ergebnis und Server auf denselben autorisierten Versuch; **R5 (07.12.2026):** für admin beim reinen Zonenfilter zusätzlich Zonen-Läufe ohne registrierten Versuch über `requested_zone_id` (nur ohne Ergebnis-/Serverfilter, nie für Läufe mit Versuchen, keine zusätzliche Sichtbarkeit für zoneadmins); `requestedZoneId` in der Admin-Laufzeile | freigegeben; umgesetzt für Änderungsmengen (H3b) und Publish-Läufe (H3c1 einschließlich R5) |
 | E185 | (H3) Zeitvertrag: gespeicherte Wanduhrzeit der Datenbank ohne Umrechnung und ohne Annahme der PHP-Zeitzone, gekennzeichnet; relative Zeiträume als Kalenderarithmetik; Hinweis zum Beobachtungsalter ab 2 × Monitoring-Intervall (R2, Verwendung ab H3c) | freigegeben, umgesetzt (H3b, `HistoryTime`) |
 | E186 | (H3) Rollenbezogene Ausgabe mit festen Feldern; keine globalen IDs für zoneadmins (Änderungsmengen, Läufe, Versuche) in HTML, URL, JSON, Verknüpfungen und Cursor; Verweise und Cursor sitzungs- und akteursgebunden versiegelt (libsodium `crypto_secretbox`, R1) mit fester Tokenlänge (`sodium_pad`); Audit-`seq` für zoneadmins nur über sichtbare Ereignisse; Revisionen über (Zone, Revisionsnummer) | freigegeben; umgesetzt für die History-Lesepfade (H3b) und die Publish History (H3c1); interne Fakten verlassen den Core nicht, `SyncViewPolicy` mit H3c2 |
-| E187 | (H3c2, Phase A) B1-Präzisierung: Lage von Referenzlücken vor der Beobachtung mit übereinstimmenden Ordnungsmerkmalen (Referenz-ID, Laufschlüssel, Zeitpunkt; Monitoring-Gleichschlüssel), Lückenarten mit Schreib- bzw. Beobachtungsbezug, Regel T13e (Laufmarke, M_t, gebundener Abschluss, schreibbezogene Lücken nur mit Neuheitsnachweis N überwunden); fehlende Epoche ⇒ T13d; KR relativ zu S_t mit gebundenem Abschluss (Abschnitt 5p, M1, M4, M5, M11, M13; Review A1–A4) | **freigegeben (07.12.2026, einschließlich A1–A6, B1, B2)** |
-| E188 | (H3c2, Phase A) Interner Ergebnisvertrag `ZoneSyncEvaluator` und öffentlicher Feld- und Wertevertrag `SyncViewPolicy` je Rolle mit Grund- und Regelkatalog, fail-closed bei unbekannten Gründen; Beobachtungsschlüssel mit Basis; Rückstand ohne Beobachtung als `residue_inactive_unobserved` (Abschnitt 5p, M8, M10, M14; Review A5) | **freigegeben (07.12.2026, einschließlich A1–A6, B1, B2)** |
-| E189 | (H3c2, Phase A) Gebündelter Faktenleser für `getZoneSync()` und `listZoneSyncOverview()` in einer Lesesicht mit konstanter Anweisungszahl (Ziel, Nachweis in Phase B); lesende Erweiterungen der gekapselten Leser (Abschnitt 5p, M12) | **bestätigt (Review PR #116), Umsetzung Phase B nach Freigabe** |
-| E190 | (H3c2, Phase A) Normative Vektordatei `tests/sync_state_vectors.json` (`sync-state-v1`, 134 Vektoren, SHA-256 `6ebf9dd0…c17d`), eingefroren mit der Freigabe von Phase B; Erzeugung als Review-Hilfe `tests/history/sync_vectors/`; M16 zugunsten des P-Vertrags entschieden, Abschnitte 9 und 10 bereinigt | **freigegeben (07.12.2026), eingefroren** |
+| E187 | **freigegeben (07.12.2026, einschließlich A1–A6, B1, B2), umgesetzt (H3c2)** |
+| E188 | **freigegeben (07.12.2026, einschließlich A1–A6, B1, B2), umgesetzt (H3c2)** |
+| E189 | **bestätigt (Review PR #116), umgesetzt (H3c2; Anweisungszahl gemessen, SP)** |
+| E190 | **freigegeben (07.12.2026), eingefroren; automatisiert gesichert (h3c2_pure_test VI01, h3c2_static_test SZ08, run.sh V03)** |
 
 **Weitere offene Implementierungsdetails:** genaue Tabellen-/Spaltennamen und Codes;
 Einbeziehung `system/control reload` in das Fencing; Aufteilung des
@@ -2944,6 +3000,7 @@ Generators für `render_hash`; Entfernung der ungenutzten Tabelle `deployments` 
 
 | Datum | Änderung |
 |---|---|
+| 07.12.2026 | H3c2 Phase B umgesetzt: `ZoneSyncEvaluator`, Ergebnisobjekte, `SyncViewPolicy`, `getZoneSync()`, `listZoneSyncOverview()`, gemeinsamer gebündelter Faktenleser mit lesenden Store-Erweiterungen, `REF_RUN` öffentlich; Tests h3c2_pure/h3c2 (RR, RC)/h3c2_static/h3c2_mutation (MZ01–MZ41), gezielte Anpassung H3c1 SS06/SS09 und MC11/MC14/MC19/MC21/MC26/MC31; Klarstellung `monitoring` ≙ `zone_verify`; eingefrorene Vektoren unverändert |
 | 07.12.2026 | H3c2 Phase A abgeschlossen: M1–M16 und A1–A6 bestätigt; abschließende Präzisierungen B1 (schreibbezogene Lücke vor dem agent_check von S_t) und B2 (Beobachtungsverlust mit Versuchs-ID kein Ausschluss des gebundenen Abschlusses); Vektoren 134 (3 neu, 131 unverändert), SHA-256 `6ebf9dd0…c17d`, eingefroren; Phase B freigegeben |
 | 07.12.2026 | Review PR #116 (H3c2 Phase A): A1 Lage historischer Beobachtungen nur mit übereinstimmenden Ordnungsmerkmalen; A2 Neuheitsnachweis N statt bloßem accept, idempotenter accept überwindet keine schreibbezogene Lücke; A3 gebundener Abschluss (intent, geordneter accept, vor M_t) und M_t als Voraussetzung, KR mit Konfliktzeile vor dem accept und bekannten vs. nicht bestimmbaren Werten; A4 Monitoring-Gleichschlüssel; A5 `residue_inactive_unobserved`, Beobachtungsschlüssel mit Basis, fail-closed-Projektion; A6 M16 entschieden, Abschnitte 9/10 bereinigt; Vektoren 131 (2 Erwartungen geändert, 19 neu), SHA-256 `e5c6eb54…7b96`; Erzeugung als Review-Hilfe |
 | 07.12.2026 | H3c2 Phase A: Abschnitt 5p (präzisierte Ziel- und Zonenmatrix mit B1-Einordnung und Regel T13e, KR relativ zu S_t, P und Rückstände, interner Ergebnis- und öffentlicher Feldvertrag, Konzept der gebündelten Übersicht, Entscheidungsvorschläge M1–M16), normative Vektoren `tests/sync_state_vectors.json` (112, SHA-256 `d4230ecd…694b1b`), Register E187–E190 (vorgeschlagen); keine Implementierung |

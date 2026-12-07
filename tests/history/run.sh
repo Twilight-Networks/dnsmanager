@@ -33,7 +33,13 @@
 #      Umfangsnachweis gegen H3B_BASE), Datenbank unter RR und RC (h3b_test.php) und Mutationsproben (h3b_mutation_test.sh)
 #  13. H3c1: Faktenleser und Publish History – statisch (h3c1_static_test.php; mit H3C1_SCOPE=1 zusätzlich Umfangsnachweis
 #      gegen H3C1_BASE), Datenbank unter RR und RC gegen den Ersatz-Agenten (h3c1_test.php), Mutationsproben
-#      (h3c1_mutation_test.sh). Hinweis: H3B_SCOPE=1 ist ein Nachweis des H3b-PR und gilt nur für dessen Stand.
+#      (h3c1_mutation_test.sh). Hinweis: H3B_SCOPE=1 ist ein Nachweis des H3b-PR und gilt nur für dessen Stand; ebenso
+#      H3C1_SCOPE=1 nur für den Stand des H3c1-PR.
+#  14. H3c2: Synchronisationsevaluator und rollenbezogene Projektion – rein gegen die eingefrorenen Vektoren
+#      tests/sync_state_vectors.json (h3c2_pure_test.php; Prüfsumme zusätzlich unabhängig mit sha256sum), statisch
+#      (h3c2_static_test.php; mit H3C2_SCOPE=1 zusätzlich Umfangsnachweis SZ09 gegen H3C2_BASE), Kette über echte
+#      Schreibpfade unter RR und RC (h3c2_test.php, einschließlich gemessener Abfragekomplexität SP) und Mutationsproben
+#      (h3c2_mutation_test.sh, MZ01–MZ41)
 # Vergleichsstände der Code-×-Schema-Gruppen sind feste Commits auf main (unabhängig von <Generator-Basis-SHA>):
 #   as3_test.php  ← Stand vor AS3  (AS3_BASE),  as4a_test.php ← Stand vor AS4a (AS4A_BASE = AS3-Code),
 #   as4b_test.php ← Stand vor AS4b (AS4B_BASE = AS4a-Code), as5_test.php ← Stand vor AS5 (AS5_BASE = AS4b-Code, Rückfallstand)
@@ -56,7 +62,8 @@ AS4B_BASE=17241fb90360cef2add3453603f4d9c1b8149ee2
 AS5_BASE=156f9344ea3d57a9ee89ae414fc9a69031b8d983
 H3B_BASE=71e66469d6d2bb43ce1100d2d681f63d4fca7011
 H3C1_BASE=857e4fbb1eb8d61bf345b686d5b87f6126137a43
-echo "History-Tests H2a/H2b/H2c/H2d/AS3/AS4a/AS4b/AS5/H3b/H3c1 – $(hostname) $(date '+%F %T')"
+H3C2_BASE=6632e96668a08054696b2e5c0dac794f3b18c568
+echo "History-Tests H2a/H2b/H2c/H2d/AS3/AS4a/AS4b/AS5/H3b/H3c1/H3c2 – $(hostname) $(date '+%F %T')"
 export H2A_RUN="${H2A_RUN:-$(head -c 4 /dev/urandom | od -An -tx1 | tr -d ' \n')}"
 [[ "$H2A_RUN" =~ ^[0-9a-f]{8}$ ]] || { echo "ABBRUCH: ungültige Lauf-Kennung H2A_RUN"; exit 2; }
 echo "Lauf-Kennung: $H2A_RUN (Datenbanken dnsmgr_t21_r${H2A_RUN}_*, Benutzer h2a${H2A_RUN})"
@@ -74,7 +81,7 @@ cleanup() {
 trap cleanup EXIT
 
 git clone -q "$REPO" "$T/repo" || { echo "ABBRUCH: Klon"; exit 1; }
-for s in "$SHA" "$BASE" "$GBASE" "$AS3_BASE" "$AS4A_BASE" "$AS4B_BASE" "$AS5_BASE" "$H3B_BASE" "$H3C1_BASE"; do git -C "$T/repo" cat-file -e "$s^{commit}" || { echo "ABBRUCH: Commit $s unbekannt"; exit 1; }; done
+for s in "$SHA" "$BASE" "$GBASE" "$AS3_BASE" "$AS4A_BASE" "$AS4B_BASE" "$AS5_BASE" "$H3B_BASE" "$H3C1_BASE" "$H3C2_BASE"; do git -C "$T/repo" cat-file -e "$s^{commit}" || { echo "ABBRUCH: Commit $s unbekannt"; exit 1; }; done
 mkdir -m 750 "$T/app"; git -C "$T/repo" archive "$SHA" | tar -x -C "$T/app"
 git -C "$T/repo" show "$BASE:sql/dnsmanager_schema.sql" | grep -vE '^(CREATE DATABASE|USE )' > "$T/base_schema.sql"
 mkdir -m 750 "$T/base"; git -C "$T/repo" archive "$GBASE" | tar -x -C "$T/base"
@@ -156,6 +163,21 @@ fi
 php "$H/h3c1_test.php" "$T/app" RR || RC=1
 php "$H/h3c1_test.php" "$T/app" RC || RC=1
 [ "${H2B_SKIP_MUTATION:-0}" = 1 ] || bash "$H/h3c1_mutation_test.sh" "$T/app" || RC=1
+# H3c2: reine Vektortests (eingefrorene Prüfsumme zusätzlich mit sha256sum), statisch (mit H3C2_SCOPE=1 Umfangsnachweis SZ09
+# gegen H3C2_BASE), Kette unter RR und RC, Mutationsproben
+php "$H/h3c2_pure_test.php" "$T/app" || RC=1
+v3="$(sha256sum "$T/app/tests/sync_state_vectors.json" | cut -c1-64)"
+v4="$(grep -oE "^const VECTORS_SHA256 = '[0-9a-f]{64}'" "$H/h3c2_pure_test.php" | grep -oE '[0-9a-f]{64}')"
+if [ "$v3" = "$v4" ]; then echo "  ok   V03 Sync-Vektoren: sha256sum = eingefrorene Prüfsumme ($v3)"; else echo "  FAIL V03 Sync-Vektoren: sha256sum $v3 ≠ $v4"; RC=1; fi
+if [ "${H3C2_SCOPE:-0}" = 1 ]; then
+    mkdir -m 750 "$T/base_h3c2"; git -C "$T/repo" archive "$H3C2_BASE" | tar -x -C "$T/base_h3c2"
+    php "$H/h3c2_static_test.php" "$T/app" "$T/base_h3c2" || RC=1
+else
+    php "$H/h3c2_static_test.php" "$T/app" || RC=1
+fi
+php "$H/h3c2_test.php" "$T/app" RR || RC=1
+php "$H/h3c2_test.php" "$T/app" RC || RC=1
+[ "${H2B_SKIP_MUTATION:-0}" = 1 ] || bash "$H/h3c2_mutation_test.sh" "$T/app" || RC=1
 [ "${H2B_SKIP_MUTATION:-0}" = 1 ] && echo "Hinweis: Mutationsproben übersprungen (H2B_SKIP_MUTATION=1)" || bash "$H/mutation_test.sh" "$T/app" || RC=1
 
 echo "GESAMT: $([ $RC = 0 ] && echo 'alle Suiten bestanden' || echo 'FEHLER')"
