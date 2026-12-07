@@ -73,6 +73,8 @@ H2d: `journal_lib.php` (Sandbox, Testagenten, Journalabfragen, Fehlerinjektion p
 Lock-Wait und Byte-Vergleich).
 H2b: `fixture_h2b.sql` (gültige Zonen für `named-checkzone`), `h2b_lib.php` (Datenbank, Services, Abfragen, Invarianten),
 `h2b_worker.php` (eigener Prozess für Sperr- und Stressfälle), `h2b_fake_publish.php` (Publish-Backend ohne Agenten).
+H3c2: `sync_vectors/` ist die Review-Hilfe zur Erzeugung der normativen Vektordatei `tests/sync_state_vectors.json`
+(kein Test, wird von `run.sh` nicht ausgeführt; siehe `sync_vectors/README.md`).
 `run.sh` führt alle Suiten aus; `H2B_SKIP_MUTATION=1` überspringt die Mutationsproben, `H2B_ONLY=P,D,…` beschränkt
 `recorder_test.php` auf Abschnitte, `H2C_ONLY=Q,P,…` ebenso `audit_test.php`, `H3B_ONLY=A,R,…` ebenso `h3b_test.php`.
 `H3B_SCOPE=1` ergänzt den Umfangsnachweis ST08 des H3b-PR gegen den Stand vor H3b (`H3B_BASE`; gilt nur für den
