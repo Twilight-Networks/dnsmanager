@@ -6,7 +6,7 @@ Vektordatei mit ihrer SHA-256-Prüfsumme; diese Skripte belegen nur, wie ihre Fa
 
 - `lib.py` baut die **Rohfakten** einer Zone wie `ZoneSyncReadService` (H3c1) aus Ereignissen (Läufe, Versuche,
   Referenzzeilen, Beobachtungen, Cleanup, Reaktivierungen). Es enthält keine Bewertung.
-- `vectors.py`, `vectors_b.py`, `vectors_c.py` enthalten je Vektor die Szenario-Konstruktion und die **handgeschriebenen
+- `vectors.py`, `vectors_b.py`, `vectors_c.py`, `vectors_d.py` enthalten je Vektor die Szenario-Konstruktion und die **handgeschriebenen
   Erwartungen** (Regel, Zustand, Gründe, S_t, P als Versuchs-ID, Rückstände, Hinweise). Sie werden nie aus einem
   Evaluator erzeugt.
 - `derive.php` berechnet die abgeleiteten Faktenteile mit dem unveränderten `ZoneSyncFacts::derive()` des Stands

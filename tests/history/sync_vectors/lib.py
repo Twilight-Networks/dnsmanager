@@ -98,6 +98,19 @@ class Scn:
         self.refs.append(row)
         return row
 
+    def move_ref_after(self, row, after):
+        """Konstruktion verspäteter Speicherung: row wird unmittelbar nach after eingeordnet (gleiche ID-Menge, Zeitpunkt
+        von after); die übrigen Zeilen behalten ihre Reihenfolge."""
+        ids = sorted(r['id'] for r in self.refs)
+        order = sorted(self.refs, key=lambda r: r['id'])
+        order.remove(row)
+        order.insert(order.index(after) + 1, row)
+        row['recordedAt'] = after['recordedAt']
+        for r, i in zip(order, ids):
+            r['id'] = i
+        self.refs = order
+        return self
+
     def admin_refs(self, sid, run_key, file_serial, served_serial, zone_id=None):
         self.ref('admin', sid, run_key, None, 1, zone_id, file_serial=file_serial)
         self.ref('admin', sid, run_key, None, 1, zone_id, served_serial=served_serial)

@@ -9606,6 +9606,205 @@
     "residues": [],
     "hints": []
    }
+  },
+  {
+   "id": "B1-loss-late",
+   "rules": ["T13e", "Z6"],
+   "refs": ["B1", "P-B1"],
+   "title": "Wie B1-loss-overcome, aber die Verlustmarke aus Lauf 61 wird erst nach dem accept von 620 (vor M_t) gespeichert",
+   "rationale": "Lücke liegt vor O_t (kein T3), aber nicht nachweislich vor dem agent_check von S_t (refId größer) ⇒ trotz kleinerer Lauf-ID und N nicht überwunden ⇒ T13e, kein P.",
+   "facts": {
+    "zoneId": 12,
+    "readAt": "2026-12-07 12:00:00.000000",
+    "deleted": false,
+    "zone": {"id": 12, "name": "sync.test", "normName": "sync.test", "changed": 0, "soaSerial": 2026120301, "deletedAt": null},
+    "head": {"revisionNo": 7, "hash": "24db97a82bd72f4c24d2aa030ca62801f656a7ab9f1afbaf6550e7195a1ae431", "tracking": "tracked", "deletedAt": null},
+    "currentHash": "24db97a82bd72f4c24d2aa030ca62801f656a7ab9f1afbaf6550e7195a1ae431",
+    "bindDirty": 0,
+    "targets": [
+     {"serverId": 1, "name": "ns1.sync.test", "nameSource": "current", "isMaster": true}
+    ],
+    "inactiveAssignments": [],
+    "attempts": [
+     {"id": 600, "runId": 60, "revisionNo": 5, "revisionBasis": "head", "contentHash": "cd87ff9dec14a62a07bee4953f3704245edf269db02f21f550a3c346304121af", "renderHash": "41f747e7d4d2f61d5c0ff19d80f386d0bd13a2792ff852515d7c7a92e2c64d6c", "fileHash": "814dc1ea5040839e7df9a5c04a72e4a406c602c51328bd17e995ac52c4371615", "soaSerial": 2026120101, "targetCount": 1, "generatedAt": "2026-12-01 08:06:00.000000", "outcome": "published", "finishedAt": "2026-12-01 08:13:00.000000"},
+     {"id": 610, "runId": 61, "revisionNo": 6, "revisionBasis": "head", "contentHash": "648043324f70d9b3cee1829d43bc1b06862d95d1288b31a2c4bfd01a5b0d7bc1", "renderHash": "8a9d5494c4a4c4ce395fb9448a0ca34a93f0c469496ead7278892ceb754eecf0", "fileHash": "cf3d773ebed1134c23190e66cde931b8f390b5abcade22a9fe2e2ceeb849ccbb", "soaSerial": 2026120201, "targetCount": 1, "generatedAt": "2026-12-01 08:16:00.000000", "outcome": "published", "finishedAt": "2026-12-01 08:21:00.000000"},
+     {"id": 620, "runId": 62, "revisionNo": 7, "revisionBasis": "head", "contentHash": "24db97a82bd72f4c24d2aa030ca62801f656a7ab9f1afbaf6550e7195a1ae431", "renderHash": "fed1e50b06a3550231316a3f5c2e0399b458ae124fced608a149ae1f44393651", "fileHash": "120e0f995d8ce5f3edd1b9a34fe16eb58edf047ca7efdc5e6f8e6519ea5ebd31", "soaSerial": 2026120301, "targetCount": 1, "generatedAt": "2026-12-01 08:26:00.000000", "outcome": "published", "finishedAt": "2026-12-01 08:33:00.000000"}
+    ],
+    "attemptTargets": [
+     {"attemptId": 600, "serverId": 1, "zoneSync": "ok", "zoneSyncAt": "2026-12-01 08:09:00.000000", "zoneErrorCode": null, "zoneProtocol": "as2", "zoneEffect": "applied", "zoneInstalledSerial": 2026120101, "zoneInstalledHash": "814dc1ea5040839e7df9a5c04a72e4a406c602c51328bd17e995ac52c4371615", "zoneReload": "ok", "zoneFenceDecision": "accept", "zoneFenceCode": null, "confSync": "ok", "confSyncAt": "2026-12-01 08:10:00.000000", "confErrorCode": null, "confProtocol": "as2", "confEffect": "applied", "confReload": "ok", "confFenceDecision": "accept", "confFenceCode": null, "confVerifyState": "verified", "confVerifyReason": null, "confVerifyFileSerial": 2026120101, "confVerifyFileHash": "814dc1ea5040839e7df9a5c04a72e4a406c602c51328bd17e995ac52c4371615", "confVerifyServedSerial": 2026120101},
+     {"attemptId": 610, "serverId": 1, "zoneSync": "ok", "zoneSyncAt": "2026-12-01 08:19:00.000000", "zoneErrorCode": null, "zoneProtocol": "as2", "zoneEffect": "applied", "zoneInstalledSerial": 2026120201, "zoneInstalledHash": "cf3d773ebed1134c23190e66cde931b8f390b5abcade22a9fe2e2ceeb849ccbb", "zoneReload": "ok", "zoneFenceDecision": "accept", "zoneFenceCode": null, "confSync": "failed", "confSyncAt": "2026-12-01 08:20:00.000000", "confErrorCode": "not_delivered", "confProtocol": null, "confEffect": null, "confReload": null, "confFenceDecision": null, "confFenceCode": null, "confVerifyState": null, "confVerifyReason": null, "confVerifyFileSerial": null, "confVerifyFileHash": null, "confVerifyServedSerial": null},
+     {"attemptId": 620, "serverId": 1, "zoneSync": "ok", "zoneSyncAt": "2026-12-01 08:29:00.000000", "zoneErrorCode": null, "zoneProtocol": "as2", "zoneEffect": "applied", "zoneInstalledSerial": 2026120301, "zoneInstalledHash": "120e0f995d8ce5f3edd1b9a34fe16eb58edf047ca7efdc5e6f8e6519ea5ebd31", "zoneReload": "ok", "zoneFenceDecision": "accept", "zoneFenceCode": null, "confSync": "ok", "confSyncAt": "2026-12-01 08:30:00.000000", "confErrorCode": null, "confProtocol": "as2", "confEffect": "applied", "confReload": "ok", "confFenceDecision": "accept", "confFenceCode": null, "confVerifyState": "verified", "confVerifyReason": null, "confVerifyFileSerial": 2026120301, "confVerifyFileHash": "120e0f995d8ce5f3edd1b9a34fe16eb58edf047ca7efdc5e6f8e6519ea5ebd31", "confVerifyServedSerial": 2026120301}
+    ],
+    "runs": {
+     "60": {"id": 60, "kind": "zone", "status": "finished", "result": "ok", "historyWatermark": 600, "startedAt": "2026-12-01 08:04:00.000000", "finishedAt": "2026-12-01 08:05:00.000000", "alive": false, "as5Marker": true, "epochPosition": "after"},
+     "61": {"id": 61, "kind": "zone", "status": "finished", "result": "ok", "historyWatermark": 610, "startedAt": "2026-12-01 08:14:00.000000", "finishedAt": "2026-12-01 08:15:00.000000", "alive": false, "as5Marker": true, "epochPosition": "after"},
+     "62": {"id": 62, "kind": "zone", "status": "finished", "result": "ok", "historyWatermark": 620, "startedAt": "2026-12-01 08:24:00.000000", "finishedAt": "2026-12-01 08:25:00.000000", "alive": false, "as5Marker": true, "epochPosition": "after"}
+    },
+    "verification": [
+     {"zoneId": 12, "serverId": 1, "serverName": "ns1.sync.test", "lastState": "verified", "lastReason": null, "lastMethod": "conf_sync", "lastServedSerial": 2026120301, "lastFileSerial": 2026120301, "lastFileHash": "120e0f995d8ce5f3edd1b9a34fe16eb58edf047ca7efdc5e6f8e6519ea5ebd31", "lastRunId": 62, "lastAttemptId": 620, "lastObservedAt": "2026-12-01 08:31:00.000000", "verifiedSerial": 2026120301, "verifiedFileHash": "120e0f995d8ce5f3edd1b9a34fe16eb58edf047ca7efdc5e6f8e6519ea5ebd31", "verifiedRunId": 62, "verifiedAt": "2026-12-01 08:31:00.000000", "mirrorRefId": 1011}
+    ],
+    "serialRefs": [
+     {"id": 1002, "source": "intent", "zoneId": 12, "serverId": 1, "runKey": 60, "attemptId": 600, "orderCertain": 1, "obsState": null, "reason": null, "decision": null, "code": null, "fileState": null, "servedState": null, "fileSerial": null, "servedSerial": null, "fileHash": null, "recordedAt": "2026-12-01 08:07:00.000000", "sameZone": true},
+     {"id": 1003, "source": "agent_check", "zoneId": 12, "serverId": 1, "runKey": 60, "attemptId": 600, "orderCertain": 1, "obsState": null, "reason": null, "decision": "accept", "code": null, "fileState": "missing", "servedState": "not_auth", "fileSerial": null, "servedSerial": null, "fileHash": null, "recordedAt": "2026-12-01 08:08:00.000000", "sameZone": true},
+     {"id": 1004, "source": "conf_sync", "zoneId": 12, "serverId": 1, "runKey": 60, "attemptId": 600, "orderCertain": 1, "obsState": "verified", "reason": null, "decision": null, "code": null, "fileState": null, "servedState": null, "fileSerial": 2026120101, "servedSerial": 2026120101, "fileHash": "814dc1ea5040839e7df9a5c04a72e4a406c602c51328bd17e995ac52c4371615", "recordedAt": "2026-12-01 08:12:00.000000", "sameZone": true},
+     {"id": 1005, "source": "intent", "zoneId": 12, "serverId": 1, "runKey": 61, "attemptId": 610, "orderCertain": 1, "obsState": null, "reason": null, "decision": null, "code": null, "fileState": null, "servedState": null, "fileSerial": null, "servedSerial": null, "fileHash": null, "recordedAt": "2026-12-01 08:17:00.000000", "sameZone": true},
+     {"id": 1006, "source": "admin", "zoneId": 12, "serverId": 1, "runKey": 61, "attemptId": null, "orderCertain": 1, "obsState": null, "reason": null, "decision": null, "code": null, "fileState": null, "servedState": null, "fileSerial": 2026120201, "servedSerial": null, "fileHash": null, "recordedAt": "2026-12-01 08:22:00.000000", "sameZone": true},
+     {"id": 1007, "source": "admin", "zoneId": 12, "serverId": 1, "runKey": 61, "attemptId": null, "orderCertain": 1, "obsState": null, "reason": null, "decision": null, "code": null, "fileState": null, "servedState": null, "fileSerial": null, "servedSerial": 2026120201, "fileHash": null, "recordedAt": "2026-12-01 08:23:00.000000", "sameZone": true},
+     {"id": 1008, "source": "intent", "zoneId": 12, "serverId": 1, "runKey": 62, "attemptId": 620, "orderCertain": 1, "obsState": null, "reason": null, "decision": null, "code": null, "fileState": null, "servedState": null, "fileSerial": null, "servedSerial": null, "fileHash": null, "recordedAt": "2026-12-01 08:27:00.000000", "sameZone": true},
+     {"id": 1009, "source": "agent_check", "zoneId": 12, "serverId": 1, "runKey": 62, "attemptId": 620, "orderCertain": 1, "obsState": null, "reason": null, "decision": "accept", "code": null, "fileState": "valid", "servedState": "served", "fileSerial": 2026120201, "servedSerial": 2026120201, "fileHash": "cf3d773ebed1134c23190e66cde931b8f390b5abcade22a9fe2e2ceeb849ccbb", "recordedAt": "2026-12-01 08:28:00.000000", "sameZone": true},
+     {"id": 1010, "source": "loss", "zoneId": 12, "serverId": 1, "runKey": 61, "attemptId": 610, "orderCertain": 1, "obsState": null, "reason": "serial_check_invalid", "decision": null, "code": null, "fileState": null, "servedState": null, "fileSerial": null, "servedSerial": null, "fileHash": null, "recordedAt": "2026-12-01 08:28:00.000000", "sameZone": true},
+     {"id": 1011, "source": "conf_sync", "zoneId": 12, "serverId": 1, "runKey": 62, "attemptId": 620, "orderCertain": 1, "obsState": "verified", "reason": null, "decision": null, "code": null, "fileState": null, "servedState": null, "fileSerial": 2026120301, "servedSerial": 2026120301, "fileHash": "120e0f995d8ce5f3edd1b9a34fe16eb58edf047ca7efdc5e6f8e6519ea5ebd31", "recordedAt": "2026-12-01 08:32:00.000000", "sameZone": true}
+    ],
+    "epoch": {"id": 1001, "runKey": 50, "recordedAt": "2026-12-01 08:03:00.000000"},
+    "runMarkers": [50, 60, 61, 62],
+    "nameTargets": [
+     {"attemptId": 600, "runId": 60, "zoneId": 12, "serverId": 1, "soaSerial": 2026120101, "fileHash": "814dc1ea5040839e7df9a5c04a72e4a406c602c51328bd17e995ac52c4371615", "zoneSync": "ok", "zoneProtocol": "as2", "sameZone": true},
+     {"attemptId": 610, "runId": 61, "zoneId": 12, "serverId": 1, "soaSerial": 2026120201, "fileHash": "cf3d773ebed1134c23190e66cde931b8f390b5abcade22a9fe2e2ceeb849ccbb", "zoneSync": "ok", "zoneProtocol": "as2", "sameZone": true},
+     {"attemptId": 620, "runId": 62, "zoneId": 12, "serverId": 1, "soaSerial": 2026120301, "fileHash": "120e0f995d8ce5f3edd1b9a34fe16eb58edf047ca7efdc5e6f8e6519ea5ebd31", "zoneSync": "ok", "zoneProtocol": "as2", "sameZone": true}
+    ],
+    "conflicts": [],
+    "referenceGaps": [
+     {"serverId": 1, "kind": "loss", "runKey": 61, "attemptId": 610, "refId": 1010, "at": "2026-12-01 08:28:00.000000", "zoneId": 12, "sameZone": true}
+    ],
+    "adminRefIds": [1006, 1007],
+    "matches": {
+     "1": {"hashMatches": [620], "candidates": [620]}
+    },
+    "reactivations": {},
+    "cleanup": [],
+    "nameVerification": []
+   },
+   "expect": {
+    "zone": {"rule": "Z6", "state": "unknown", "reason": "reference_incomplete", "publicReason": "verification_pending"},
+    "targets": [
+     {"serverId": 1, "rule": "T13e", "state": "unknown", "reason": "reference_incomplete", "publicReason": "verification_pending", "evidenceAttemptId": 620}
+    ],
+    "p": null,
+    "residues": [],
+    "hints": []
+   }
+  },
+  {
+   "id": "B2-obs-loss-pending",
+   "rules": ["T3", "Z6"],
+   "refs": ["B2"],
+   "title": "Gebundener Abschluss (intent, accept), conf_sync-Beobachtung nicht gespeichert (observation_not_stored mit Versuchs-ID), keine Beobachtung",
+   "rationale": "Ohne M_t liegt die Lücke nicht vor dem letzten Versuch ⇒ T3; kein P.",
+   "facts": {
+    "zoneId": 12,
+    "readAt": "2026-12-07 12:00:00.000000",
+    "deleted": false,
+    "zone": {"id": 12, "name": "sync.test", "normName": "sync.test", "changed": 0, "soaSerial": 2026120101, "deletedAt": null},
+    "head": {"revisionNo": 5, "hash": "cd87ff9dec14a62a07bee4953f3704245edf269db02f21f550a3c346304121af", "tracking": "tracked", "deletedAt": null},
+    "currentHash": "cd87ff9dec14a62a07bee4953f3704245edf269db02f21f550a3c346304121af",
+    "bindDirty": 0,
+    "targets": [
+     {"serverId": 1, "name": "ns1.sync.test", "nameSource": "current", "isMaster": true}
+    ],
+    "inactiveAssignments": [],
+    "attempts": [
+     {"id": 600, "runId": 60, "revisionNo": 5, "revisionBasis": "head", "contentHash": "cd87ff9dec14a62a07bee4953f3704245edf269db02f21f550a3c346304121af", "renderHash": "41f747e7d4d2f61d5c0ff19d80f386d0bd13a2792ff852515d7c7a92e2c64d6c", "fileHash": "814dc1ea5040839e7df9a5c04a72e4a406c602c51328bd17e995ac52c4371615", "soaSerial": 2026120101, "targetCount": 1, "generatedAt": "2026-12-01 08:06:00.000000", "outcome": "published", "finishedAt": "2026-12-01 08:11:00.000000"}
+    ],
+    "attemptTargets": [
+     {"attemptId": 600, "serverId": 1, "zoneSync": "ok", "zoneSyncAt": "2026-12-01 08:09:00.000000", "zoneErrorCode": null, "zoneProtocol": "as2", "zoneEffect": "applied", "zoneInstalledSerial": 2026120101, "zoneInstalledHash": "814dc1ea5040839e7df9a5c04a72e4a406c602c51328bd17e995ac52c4371615", "zoneReload": "ok", "zoneFenceDecision": "accept", "zoneFenceCode": null, "confSync": "ok", "confSyncAt": "2026-12-01 08:10:00.000000", "confErrorCode": null, "confProtocol": "as2", "confEffect": "applied", "confReload": "ok", "confFenceDecision": "accept", "confFenceCode": null, "confVerifyState": null, "confVerifyReason": null, "confVerifyFileSerial": null, "confVerifyFileHash": null, "confVerifyServedSerial": null}
+    ],
+    "runs": {
+     "60": {"id": 60, "kind": "zone", "status": "finished", "result": "ok", "historyWatermark": 600, "startedAt": "2026-12-01 08:04:00.000000", "finishedAt": "2026-12-01 08:05:00.000000", "alive": false, "as5Marker": true, "epochPosition": "after"}
+    },
+    "verification": [],
+    "serialRefs": [
+     {"id": 1002, "source": "intent", "zoneId": 12, "serverId": 1, "runKey": 60, "attemptId": 600, "orderCertain": 1, "obsState": null, "reason": null, "decision": null, "code": null, "fileState": null, "servedState": null, "fileSerial": null, "servedSerial": null, "fileHash": null, "recordedAt": "2026-12-01 08:07:00.000000", "sameZone": true},
+     {"id": 1003, "source": "agent_check", "zoneId": 12, "serverId": 1, "runKey": 60, "attemptId": 600, "orderCertain": 1, "obsState": null, "reason": null, "decision": "accept", "code": null, "fileState": "missing", "servedState": "not_auth", "fileSerial": null, "servedSerial": null, "fileHash": null, "recordedAt": "2026-12-01 08:08:00.000000", "sameZone": true},
+     {"id": 1004, "source": "loss", "zoneId": 12, "serverId": 1, "runKey": 60, "attemptId": 600, "orderCertain": 1, "obsState": null, "reason": "observation_not_stored", "decision": null, "code": null, "fileState": null, "servedState": null, "fileSerial": null, "servedSerial": null, "fileHash": null, "recordedAt": "2026-12-01 08:12:00.000000", "sameZone": true}
+    ],
+    "epoch": {"id": 1001, "runKey": 50, "recordedAt": "2026-12-01 08:03:00.000000"},
+    "runMarkers": [50, 60],
+    "nameTargets": [
+     {"attemptId": 600, "runId": 60, "zoneId": 12, "serverId": 1, "soaSerial": 2026120101, "fileHash": "814dc1ea5040839e7df9a5c04a72e4a406c602c51328bd17e995ac52c4371615", "zoneSync": "ok", "zoneProtocol": "as2", "sameZone": true}
+    ],
+    "conflicts": [],
+    "referenceGaps": [
+     {"serverId": 1, "kind": "loss", "runKey": 60, "attemptId": 600, "refId": 1004, "at": "2026-12-01 08:12:00.000000", "zoneId": 12, "sameZone": true}
+    ],
+    "adminRefIds": [],
+    "matches": {},
+    "reactivations": {},
+    "cleanup": [],
+    "nameVerification": []
+   },
+   "expect": {
+    "zone": {"rule": "Z6", "state": "unknown", "reason": "reference_incomplete", "publicReason": "verification_pending"},
+    "targets": [
+     {"serverId": 1, "rule": "T3", "state": "unknown", "reason": "reference_incomplete", "publicReason": "verification_pending", "evidenceAttemptId": null}
+    ],
+    "p": null,
+    "residues": [],
+    "hints": []
+   }
+  },
+  {
+   "id": "B2-obs-loss-observed",
+   "rules": ["T14", "Z9"],
+   "refs": ["B2"],
+   "title": "Wie B2-obs-loss-pending, danach geordnete Monitoring-Beobachtung W = 61 mit Hash und Serial von 600",
+   "rationale": "Reiner Beobachtungsverlust entwertet den gebundenen Abschluss nicht; die Lücke liegt vor O_t (Beobachtungsbezug) ⇒ in_sync, P = 600, synced.",
+   "facts": {
+    "zoneId": 12,
+    "readAt": "2026-12-07 12:00:00.000000",
+    "deleted": false,
+    "zone": {"id": 12, "name": "sync.test", "normName": "sync.test", "changed": 0, "soaSerial": 2026120101, "deletedAt": null},
+    "head": {"revisionNo": 5, "hash": "cd87ff9dec14a62a07bee4953f3704245edf269db02f21f550a3c346304121af", "tracking": "tracked", "deletedAt": null},
+    "currentHash": "cd87ff9dec14a62a07bee4953f3704245edf269db02f21f550a3c346304121af",
+    "bindDirty": 0,
+    "targets": [
+     {"serverId": 1, "name": "ns1.sync.test", "nameSource": "current", "isMaster": true}
+    ],
+    "inactiveAssignments": [],
+    "attempts": [
+     {"id": 600, "runId": 60, "revisionNo": 5, "revisionBasis": "head", "contentHash": "cd87ff9dec14a62a07bee4953f3704245edf269db02f21f550a3c346304121af", "renderHash": "41f747e7d4d2f61d5c0ff19d80f386d0bd13a2792ff852515d7c7a92e2c64d6c", "fileHash": "814dc1ea5040839e7df9a5c04a72e4a406c602c51328bd17e995ac52c4371615", "soaSerial": 2026120101, "targetCount": 1, "generatedAt": "2026-12-01 08:06:00.000000", "outcome": "published", "finishedAt": "2026-12-01 08:11:00.000000"}
+    ],
+    "attemptTargets": [
+     {"attemptId": 600, "serverId": 1, "zoneSync": "ok", "zoneSyncAt": "2026-12-01 08:09:00.000000", "zoneErrorCode": null, "zoneProtocol": "as2", "zoneEffect": "applied", "zoneInstalledSerial": 2026120101, "zoneInstalledHash": "814dc1ea5040839e7df9a5c04a72e4a406c602c51328bd17e995ac52c4371615", "zoneReload": "ok", "zoneFenceDecision": "accept", "zoneFenceCode": null, "confSync": "ok", "confSyncAt": "2026-12-01 08:10:00.000000", "confErrorCode": null, "confProtocol": "as2", "confEffect": "applied", "confReload": "ok", "confFenceDecision": "accept", "confFenceCode": null, "confVerifyState": null, "confVerifyReason": null, "confVerifyFileSerial": null, "confVerifyFileHash": null, "confVerifyServedSerial": null}
+    ],
+    "runs": {
+     "60": {"id": 60, "kind": "zone", "status": "finished", "result": "ok", "historyWatermark": 600, "startedAt": "2026-12-01 08:04:00.000000", "finishedAt": "2026-12-01 08:05:00.000000", "alive": false, "as5Marker": true, "epochPosition": "after"},
+     "61": {"id": 61, "kind": "all", "status": "finished", "result": "ok", "historyWatermark": 610, "startedAt": "2026-12-01 08:13:00.000000", "finishedAt": "2026-12-01 08:14:00.000000", "alive": false, "as5Marker": true, "epochPosition": "after"}
+    },
+    "verification": [
+     {"zoneId": 12, "serverId": 1, "serverName": "ns1.sync.test", "lastState": "verified", "lastReason": null, "lastMethod": "zone_verify", "lastServedSerial": 2026120101, "lastFileSerial": 2026120101, "lastFileHash": "814dc1ea5040839e7df9a5c04a72e4a406c602c51328bd17e995ac52c4371615", "lastRunId": 61, "lastAttemptId": null, "lastObservedAt": "2026-12-01 08:15:00.000000", "verifiedSerial": 2026120101, "verifiedFileHash": "814dc1ea5040839e7df9a5c04a72e4a406c602c51328bd17e995ac52c4371615", "verifiedRunId": 61, "verifiedAt": "2026-12-01 08:15:00.000000", "mirrorRefId": 1005}
+    ],
+    "serialRefs": [
+     {"id": 1002, "source": "intent", "zoneId": 12, "serverId": 1, "runKey": 60, "attemptId": 600, "orderCertain": 1, "obsState": null, "reason": null, "decision": null, "code": null, "fileState": null, "servedState": null, "fileSerial": null, "servedSerial": null, "fileHash": null, "recordedAt": "2026-12-01 08:07:00.000000", "sameZone": true},
+     {"id": 1003, "source": "agent_check", "zoneId": 12, "serverId": 1, "runKey": 60, "attemptId": 600, "orderCertain": 1, "obsState": null, "reason": null, "decision": "accept", "code": null, "fileState": "missing", "servedState": "not_auth", "fileSerial": null, "servedSerial": null, "fileHash": null, "recordedAt": "2026-12-01 08:08:00.000000", "sameZone": true},
+     {"id": 1004, "source": "loss", "zoneId": 12, "serverId": 1, "runKey": 60, "attemptId": 600, "orderCertain": 1, "obsState": null, "reason": "observation_not_stored", "decision": null, "code": null, "fileState": null, "servedState": null, "fileSerial": null, "servedSerial": null, "fileHash": null, "recordedAt": "2026-12-01 08:12:00.000000", "sameZone": true},
+     {"id": 1005, "source": "monitoring", "zoneId": 12, "serverId": 1, "runKey": 61, "attemptId": null, "orderCertain": 1, "obsState": "verified", "reason": null, "decision": null, "code": null, "fileState": null, "servedState": null, "fileSerial": 2026120101, "servedSerial": 2026120101, "fileHash": "814dc1ea5040839e7df9a5c04a72e4a406c602c51328bd17e995ac52c4371615", "recordedAt": "2026-12-01 08:16:00.000000", "sameZone": true}
+    ],
+    "epoch": {"id": 1001, "runKey": 50, "recordedAt": "2026-12-01 08:03:00.000000"},
+    "runMarkers": [50, 60, 61],
+    "nameTargets": [
+     {"attemptId": 600, "runId": 60, "zoneId": 12, "serverId": 1, "soaSerial": 2026120101, "fileHash": "814dc1ea5040839e7df9a5c04a72e4a406c602c51328bd17e995ac52c4371615", "zoneSync": "ok", "zoneProtocol": "as2", "sameZone": true}
+    ],
+    "conflicts": [],
+    "referenceGaps": [
+     {"serverId": 1, "kind": "loss", "runKey": 60, "attemptId": 600, "refId": 1004, "at": "2026-12-01 08:12:00.000000", "zoneId": 12, "sameZone": true}
+    ],
+    "adminRefIds": [],
+    "matches": {
+     "1": {"hashMatches": [600], "candidates": [600]}
+    },
+    "reactivations": {},
+    "cleanup": [],
+    "nameVerification": []
+   },
+   "expect": {
+    "zone": {"rule": "Z9", "state": "synced", "reason": null, "publicReason": null},
+    "targets": [
+     {"serverId": 1, "rule": "T14", "state": "in_sync", "reason": null, "publicReason": null, "evidenceAttemptId": 600}
+    ],
+    "p": {"attemptId": 600, "runId": 60, "revisionBasis": "head", "revisionNo": 5, "contentHash": "cd87ff9dec14a62a07bee4953f3704245edf269db02f21f550a3c346304121af", "renderHash": "41f747e7d4d2f61d5c0ff19d80f386d0bd13a2792ff852515d7c7a92e2c64d6c", "fileHash": "814dc1ea5040839e7df9a5c04a72e4a406c602c51328bd17e995ac52c4371615", "soaSerial": 2026120101, "observedAt": "2026-12-01 08:15:00.000000"},
+    "residues": [],
+    "hints": []
+   }
   }
  ]
 }

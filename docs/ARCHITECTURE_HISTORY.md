@@ -1,6 +1,6 @@
 # DNS Manager – Änderungshistorie, Versionsstände, Discard und Restore: Architektur
 
-Stand: 07.12.2026 · Architektur AP1/H1 (Basis `6e8133c`) · umgesetzt bis Meilenstein H2d (Basis `14a4018`) · AS0 geprüft, AS1 (Agent-Fencing) umgesetzt, AS2a (Serial-Regel, Zustandsprüfung) umgesetzt, AS2b (Nachverifikation, Nachweis der Entfernung) umgesetzt, AS3 (Migration 006) umgesetzt, AS4a (Migration 007, Kompatibilitätsbrücke) umgesetzt, AS4b umgesetzt, AS5 (Serial-Strategie, Migration 008) umgesetzt und in allen Stufen abgenommen, E128 und B-M1-1 umgesetzt, AS6 (gestufte Einführung bis `enforce`) abgenommen 04.12.2026, AS7 (Abschlussdokumentation) · Meilenstein AS (Agent-Sicherheit) mit der Abnahme von AS7 abgeschlossen · H3a (Konzeption) abgeschlossen, H3b (History Read Services) umgesetzt, H3c1 (Faktenleser und Publish History) umgesetzt, H3c2 Phase A (Vertrag und Vektoren, nach Review überarbeitet) zur Freigabe
+Stand: 07.12.2026 · Architektur AP1/H1 (Basis `6e8133c`) · umgesetzt bis Meilenstein H2d (Basis `14a4018`) · AS0 geprüft, AS1 (Agent-Fencing) umgesetzt, AS2a (Serial-Regel, Zustandsprüfung) umgesetzt, AS2b (Nachverifikation, Nachweis der Entfernung) umgesetzt, AS3 (Migration 006) umgesetzt, AS4a (Migration 007, Kompatibilitätsbrücke) umgesetzt, AS4b umgesetzt, AS5 (Serial-Strategie, Migration 008) umgesetzt und in allen Stufen abgenommen, E128 und B-M1-1 umgesetzt, AS6 (gestufte Einführung bis `enforce`) abgenommen 04.12.2026, AS7 (Abschlussdokumentation) · Meilenstein AS (Agent-Sicherheit) mit der Abnahme von AS7 abgeschlossen · H3a (Konzeption) abgeschlossen, H3b (History Read Services) umgesetzt, H3c1 (Faktenleser und Publish History) umgesetzt, H3c2 Phase A (Vertrag und Vektoren) abgeschlossen, Phase B freigegeben
 
 ## 0. Status und Geltung
 
@@ -2156,7 +2156,9 @@ Dieser Abschnitt präzisiert die in Abschnitt 5o bestätigten Matrizen zu einem 
 normative Vektordatei [`tests/sync_state_vectors.json`](../tests/sync_state_vectors.json). **Noch nicht implementiert**:
 `ZoneSyncEvaluator`, `SyncViewPolicy`, `getZoneSync()`, `listZoneSyncOverview()` und die Lesererweiterungen folgen erst
 nach gesonderter Freigabe (Phase B, gesperrt). Das unabhängige Review von PR #116 (Stand `4d40a59`) hat die Architektur
-bestätigt; die Nachbesserungen A1–A6 sind unten eingearbeitet (Abschnitt „Nachbesserung nach dem Review“). Abschnitt 5o,
+bestätigt; die Nachbesserungen A1–A6 sind unten eingearbeitet (Abschnitt „Nachbesserung nach dem Review“). Mit dem
+zweiten Review sind M1–M16 und A1–A6 bestätigt und Phase B ist nach den abschließenden Präzisierungen B1/B2 (unten)
+freigegeben. Abschnitt 5o,
 AS5-Serial-Auswahl, Ablöseregeln, Agent-Regeln, Fencing, E85, Schema und Schreibpfade bleiben unverändert.
 
 ### Vektordatei (Vertrag `sync-state-v1`)
@@ -2164,8 +2166,8 @@ AS5-Serial-Auswahl, Ablöseregeln, Agent-Regeln, Fencing, E85, Schema und Schrei
 | Merkmal | Wert |
 |---|---|
 | Datei | `tests/sync_state_vectors.json` (UTF-8, LF, deterministisch erzeugt) |
-| SHA-256 | `e5c6eb54c2ed65c098a253dc7f04414219ef345f417f9ffc61be0e919d2a7b96` |
-| Umfang | 131 Vektoren, davon 12 mit vollständiger Rollenprojektion (admin, zoneadmin) |
+| SHA-256 | `6ebf9dd0dc59da7aad509aa9ac67e1640c07fe048b30c3df64eaf138fd75c17d` (**eingefroren** mit der Freigabe von Phase B; ab diesem Stand unveränderlich) |
+| Umfang | 134 Vektoren, davon 12 mit vollständiger Rollenprojektion (admin, zoneadmin) |
 | Fakten | Form von `ZoneSyncFacts::toArray()` (H3c1, Stand `6632e96`); die abgeleiteten Teile wurden mit `ZoneSyncFacts::derive()` desselben Stands berechnet (Blob SHA-256 `c3edb8e1…a716a10fa`, PHP 8.5.4 auf ns1, nur Temp-Verzeichnis) |
 | Erwartungen | handgeschrieben: Regel (erster Treffer), Zustand, interner und öffentlicher Grund, S_t, P, Rückstände, Hinweise |
 | Kataloge | `ruleOrder`, `ruleCatalog` (zulässige Zustände und interne Gründe je Regel), öffentliche Gründe, Rückstandsarten, Hinweise |
@@ -2224,7 +2226,9 @@ Name. „Referenzzeile“ meint eine Zeile von `serialRefs`, ihre Ordnung ist di
 - **Gebundener Abschluss eines Versuchs B für t (A3):** genau eine `intent`-Zeile und genau eine `agent_check`-Zeile mit
   `attemptId = B`, `serverId = t`, `zoneId = z`, `runKey` = Lauf von B; beide `orderCertain = 1`; `agent_check` mit
   `decision = accept`, `code = null`; `refId(intent) < refId(agent_check) < M_t` und `recordedAt(agent_check) ≤
-  recordedAt(M_t)`; keine `no_report`- oder `loss`-Zeile für (B, t). Grundlage: AS5 schreibt vor jedem `zone_sync` ein
+  recordedAt(M_t)`; keine `no_report`-Zeile und keine Verlustmarke mit Schreibbezug oder unbekanntem Grund für (B, t).
+  Reine Beobachtungsverluste zum Versuch (`observation_not_stored`, `uncertain_not_stored`, `monitoring_not_stored`,
+  `unmirrored_observation`) entwerten den Abschluss nicht; sie wirken nur als Lücke über T3/T13e (Präzisierung B2). Grundlage: AS5 schreibt vor jedem `zone_sync` ein
   `intent` (E150) und je (Versuch, Server, Quelle) höchstens eine Zeile (`uq_zsr_report`); eine fehlende intent-Zeile,
   ein fremder Lauf-/Zonenbezug, eine Mehrfach- oder Widerspruchsreferenz (Abschluss und Verlust) oder ein Abschluss nach
   M_t ist kein Nachweis.
@@ -2257,7 +2261,7 @@ Zustände, Gründe und öffentliche Gründe wie in 5o; neu ist nur die Regel T13
 | T13b | `zone_sync` von S_t für t nicht möglicherweise wirksam. |
 | T13c | Ein Konflikt des Paars (n, t) mit `decision = would_reject` (alle Zonen-IDs, geordnet oder nicht) ist nicht nach KR aufgelöst (unten). `reject` zählt nicht. |
 | T13d | Keine Epoche (M1) oder Lauf von S_t mit Lage `before`. |
-| **T13e** | B1-Nachweisvollständigkeit (M4, M5; A2, A3): (a) Lauf von S_t mit Lage `at` oder `after` ohne AS5-Laufmarke; (b) kein M_t; (c) kein gebundener Abschluss von S_t für t; (d) eine Lücke mit Schreibbezug aus G(t), für die nicht gilt: `runKey` vorhanden, `runKey <` Lauf von S_t **und** N(S_t, t). Lücken mit Beobachtungsbezug vor O_t gelten durch M_t als überwunden. |
+| **T13e** | B1-Nachweisvollständigkeit (M4, M5; A2, A3): (a) Lauf von S_t mit Lage `at` oder `after` ohne AS5-Laufmarke; (b) kein M_t; (c) kein gebundener Abschluss von S_t für t; (d) eine Lücke mit Schreibbezug aus G(t), für die nicht gilt: `runKey` vorhanden, `runKey <` Lauf von S_t, N(S_t, t) **und** – bei Lücken mit Referenzzeile – `refId(Lücke) < refId(agent_check von S_t)` mit `at ≤ recordedAt(agent_check)` (Präzisierung B1; `fallback_run` ohne Referenzzeile unverändert). Lücken mit Beobachtungsbezug vor O_t gelten durch M_t als überwunden. |
 | T14–T16 | wie 5o; „älter“ über die Versuchs-ID (S_t ≤ A_eff folgt aus T13b). |
 
 **Drei Fälle des idempotenten `accept` (A2):** (1) Regulärer vollständiger Nachweis eines idempotenten Versuchs ohne
@@ -2403,9 +2407,22 @@ erneut zur Freigabe vor.
   `observation_not_stored` ohne Versuchs-ID), wird bei gleichem Schlüssel erst durch eine Beobachtung mit höherem
   Schlüssel überwunden; bis dahin `unknown`.
 
-**Matrixabdeckung (erste Treffer in den Erwartungen):** T1 4, T2 3, T3 15, T4 5, T5 4, T6 8, T7 3, T8 2, T9 2, T10 1,
-T11 7, T12 1, T13a 2, T13 2, T13b 1, T13c 14, T13d 4, T13e 13, T14 67, T15 4, T16 2; Z0 1, Z1 4, Z2 2, Z3 2, Z5 2, Z4 1,
-Z6 70, Z7 10, Z8 1, Z9 29, Z10 6, Z11 2, Z12 1. Verbindliche Vektoren: SZ-A1a, SZ-A1b, SZ-A1c (c1/c2), SZ-A1d–g
+### Abschließende Präzisierungen der Freigabe Phase B (B1, B2)
+
+- **B1 – verspätete schreibbezogene Referenzlücken:** Eine Lücke mit Schreibbezug und Referenzzeile ist nur überwunden,
+  wenn sie zusätzlich vor dem gebundenen `agent_check` von S_t gespeichert wurde (`refId` kleiner, gespeicherter
+  Zeitpunkt nicht widersprechend). Eine kleinere Lauf-ID genügt nicht, wenn die Verlustmarke oder ungeordnete
+  Referenz erst nach dem accept gespeichert wurde. Vektor **B1-loss-late** (aus B1-loss-overcome, Verlustmarke nach dem
+  accept von 620 und vor M_t ⇒ T13e, Z6, kein P); B1-loss-overcome bleibt unverändert.
+- **B2 – Beobachtungsverluste mit Versuchs-ID:** Der gebundene Abschluss unterscheidet den Verlust des Agent-Berichts
+  (schreibbezogen, Ausschluss) vom Verlust einer Beobachtung (kein Ausschluss, Bewertung nur über T3/T13e). Vektoren
+  **B2-obs-loss-pending** (keine Beobachtung ⇒ T3, kein P) und **B2-obs-loss-observed** (spätere geordnete
+  Monitoring-Beobachtung W = 61 ⇒ T14, Z9, P = 600).
+- Die 131 Vektoren des Stands `fc956bd` sind byte-identisch erhalten; die Review-Hilfe reproduziert die Datei.
+
+**Matrixabdeckung (erste Treffer in den Erwartungen):** T1 4, T2 3, T3 16, T4 5, T5 4, T6 8, T7 3, T8 2, T9 2, T10 1,
+T11 7, T12 1, T13a 2, T13 2, T13b 1, T13c 14, T13d 4, T13e 14, T14 68, T15 4, T16 2; Z0 1, Z1 4, Z2 2, Z3 2, Z5 2, Z4 1,
+Z6 72, Z7 10, Z8 1, Z9 30, Z10 6, Z11 2, Z12 1. Verbindliche Vektoren: SZ-A1a, SZ-A1b, SZ-A1c (c1/c2), SZ-A1d–g
 (zusätzlich SZ-A1f2/f3, SZ-A1g2), SZ-B1, SZ-B1b–h.
 
 ## 6. Atomare History-Erfassung
@@ -2914,10 +2931,10 @@ bietet keinen Einzelzonen-Publish (Abschnitt 5m).
 | E184 | (H3) Serverseitige Filter (Zeitraum, Kategorie, Zone, Operation, Akteur, Kanal, Server, Publish-Ergebnis) mit rollenbezogener Anwendung; Seitengröße 50 (1–100). Publish-Läufe: Zone, Ergebnis und Server auf denselben autorisierten Versuch; **R5 (07.12.2026):** für admin beim reinen Zonenfilter zusätzlich Zonen-Läufe ohne registrierten Versuch über `requested_zone_id` (nur ohne Ergebnis-/Serverfilter, nie für Läufe mit Versuchen, keine zusätzliche Sichtbarkeit für zoneadmins); `requestedZoneId` in der Admin-Laufzeile | freigegeben; umgesetzt für Änderungsmengen (H3b) und Publish-Läufe (H3c1 einschließlich R5) |
 | E185 | (H3) Zeitvertrag: gespeicherte Wanduhrzeit der Datenbank ohne Umrechnung und ohne Annahme der PHP-Zeitzone, gekennzeichnet; relative Zeiträume als Kalenderarithmetik; Hinweis zum Beobachtungsalter ab 2 × Monitoring-Intervall (R2, Verwendung ab H3c) | freigegeben, umgesetzt (H3b, `HistoryTime`) |
 | E186 | (H3) Rollenbezogene Ausgabe mit festen Feldern; keine globalen IDs für zoneadmins (Änderungsmengen, Läufe, Versuche) in HTML, URL, JSON, Verknüpfungen und Cursor; Verweise und Cursor sitzungs- und akteursgebunden versiegelt (libsodium `crypto_secretbox`, R1) mit fester Tokenlänge (`sodium_pad`); Audit-`seq` für zoneadmins nur über sichtbare Ereignisse; Revisionen über (Zone, Revisionsnummer) | freigegeben; umgesetzt für die History-Lesepfade (H3b) und die Publish History (H3c1); interne Fakten verlassen den Core nicht, `SyncViewPolicy` mit H3c2 |
-| E187 | (H3c2, Phase A) B1-Präzisierung: Lage von Referenzlücken vor der Beobachtung mit übereinstimmenden Ordnungsmerkmalen (Referenz-ID, Laufschlüssel, Zeitpunkt; Monitoring-Gleichschlüssel), Lückenarten mit Schreib- bzw. Beobachtungsbezug, Regel T13e (Laufmarke, M_t, gebundener Abschluss, schreibbezogene Lücken nur mit Neuheitsnachweis N überwunden); fehlende Epoche ⇒ T13d; KR relativ zu S_t mit gebundenem Abschluss (Abschnitt 5p, M1, M4, M5, M11, M13; Review A1–A4) | **vorgeschlagen (07.12.2026), präzisiert nach Review PR #116, zur Freigabe** |
-| E188 | (H3c2, Phase A) Interner Ergebnisvertrag `ZoneSyncEvaluator` und öffentlicher Feld- und Wertevertrag `SyncViewPolicy` je Rolle mit Grund- und Regelkatalog, fail-closed bei unbekannten Gründen; Beobachtungsschlüssel mit Basis; Rückstand ohne Beobachtung als `residue_inactive_unobserved` (Abschnitt 5p, M8, M10, M14; Review A5) | **vorgeschlagen (07.12.2026), präzisiert nach Review PR #116, zur Freigabe** |
+| E187 | (H3c2, Phase A) B1-Präzisierung: Lage von Referenzlücken vor der Beobachtung mit übereinstimmenden Ordnungsmerkmalen (Referenz-ID, Laufschlüssel, Zeitpunkt; Monitoring-Gleichschlüssel), Lückenarten mit Schreib- bzw. Beobachtungsbezug, Regel T13e (Laufmarke, M_t, gebundener Abschluss, schreibbezogene Lücken nur mit Neuheitsnachweis N überwunden); fehlende Epoche ⇒ T13d; KR relativ zu S_t mit gebundenem Abschluss (Abschnitt 5p, M1, M4, M5, M11, M13; Review A1–A4) | **freigegeben (07.12.2026, einschließlich A1–A6, B1, B2)** |
+| E188 | (H3c2, Phase A) Interner Ergebnisvertrag `ZoneSyncEvaluator` und öffentlicher Feld- und Wertevertrag `SyncViewPolicy` je Rolle mit Grund- und Regelkatalog, fail-closed bei unbekannten Gründen; Beobachtungsschlüssel mit Basis; Rückstand ohne Beobachtung als `residue_inactive_unobserved` (Abschnitt 5p, M8, M10, M14; Review A5) | **freigegeben (07.12.2026, einschließlich A1–A6, B1, B2)** |
 | E189 | (H3c2, Phase A) Gebündelter Faktenleser für `getZoneSync()` und `listZoneSyncOverview()` in einer Lesesicht mit konstanter Anweisungszahl (Ziel, Nachweis in Phase B); lesende Erweiterungen der gekapselten Leser (Abschnitt 5p, M12) | **bestätigt (Review PR #116), Umsetzung Phase B nach Freigabe** |
-| E190 | (H3c2, Phase A) Normative Vektordatei `tests/sync_state_vectors.json` (`sync-state-v1`, 131 Vektoren, SHA-256 `e5c6eb54…7b96`), Änderung nur mit neuer Freigabe; Erzeugung als Review-Hilfe `tests/history/sync_vectors/`; M16 zugunsten des P-Vertrags entschieden, Abschnitte 9 und 10 bereinigt | **vorgeschlagen, nach Review PR #116 überarbeitet, zur Freigabe** |
+| E190 | (H3c2, Phase A) Normative Vektordatei `tests/sync_state_vectors.json` (`sync-state-v1`, 134 Vektoren, SHA-256 `6ebf9dd0…c17d`), eingefroren mit der Freigabe von Phase B; Erzeugung als Review-Hilfe `tests/history/sync_vectors/`; M16 zugunsten des P-Vertrags entschieden, Abschnitte 9 und 10 bereinigt | **freigegeben (07.12.2026), eingefroren** |
 
 **Weitere offene Implementierungsdetails:** genaue Tabellen-/Spaltennamen und Codes;
 Einbeziehung `system/control reload` in das Fencing; Aufteilung des
@@ -2927,6 +2944,7 @@ Generators für `render_hash`; Entfernung der ungenutzten Tabelle `deployments` 
 
 | Datum | Änderung |
 |---|---|
+| 07.12.2026 | H3c2 Phase A abgeschlossen: M1–M16 und A1–A6 bestätigt; abschließende Präzisierungen B1 (schreibbezogene Lücke vor dem agent_check von S_t) und B2 (Beobachtungsverlust mit Versuchs-ID kein Ausschluss des gebundenen Abschlusses); Vektoren 134 (3 neu, 131 unverändert), SHA-256 `6ebf9dd0…c17d`, eingefroren; Phase B freigegeben |
 | 07.12.2026 | Review PR #116 (H3c2 Phase A): A1 Lage historischer Beobachtungen nur mit übereinstimmenden Ordnungsmerkmalen; A2 Neuheitsnachweis N statt bloßem accept, idempotenter accept überwindet keine schreibbezogene Lücke; A3 gebundener Abschluss (intent, geordneter accept, vor M_t) und M_t als Voraussetzung, KR mit Konfliktzeile vor dem accept und bekannten vs. nicht bestimmbaren Werten; A4 Monitoring-Gleichschlüssel; A5 `residue_inactive_unobserved`, Beobachtungsschlüssel mit Basis, fail-closed-Projektion; A6 M16 entschieden, Abschnitte 9/10 bereinigt; Vektoren 131 (2 Erwartungen geändert, 19 neu), SHA-256 `e5c6eb54…7b96`; Erzeugung als Review-Hilfe |
 | 07.12.2026 | H3c2 Phase A: Abschnitt 5p (präzisierte Ziel- und Zonenmatrix mit B1-Einordnung und Regel T13e, KR relativ zu S_t, P und Rückstände, interner Ergebnis- und öffentlicher Feldvertrag, Konzept der gebündelten Übersicht, Entscheidungsvorschläge M1–M16), normative Vektoren `tests/sync_state_vectors.json` (112, SHA-256 `d4230ecd…694b1b`), Register E187–E190 (vorgeschlagen); keine Implementierung |
 | 07.12.2026 | R5 freigegeben und umgesetzt: Admin-Zonenfilter findet Zonen-Läufe ohne registrierten Versuch über `requested_zone_id` (nur reiner Zonenfilter, nur Läufe ohne Versuch, Ergebnis-/Serverfilter weiter an Versuche gebunden, zoneadmins unverändert), `requestedZoneId` in der Admin-Laufzeile; E184 und Abschnitt 5o nachgeführt; Tests PA13–PA19, Mutationsproben MC33–MC37 |

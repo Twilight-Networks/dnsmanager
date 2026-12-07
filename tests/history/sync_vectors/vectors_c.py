@@ -152,3 +152,6 @@ s.monitor(60, 1, 'verified', 'X', S_X)
 vec('A4-same-key-ambiguous-loss', ['T3', 'Z6'], ['B1', 'A4'], 'Verlustmarke observation_not_stored ohne Versuchsbezug W = 60, danach geordnete Monitoring-Beobachtung mit demselben W',
     'Ohne Versuchsbezug kann die Marke aus dem Monitoring oder einem Cleanup stammen; die Nachordnung ist bei gleichem Schlüssel nicht belegt ⇒ T3 (bis zu einer Beobachtung mit höherem Schlüssel).',
     s, [T(1, 'T3', 'unknown', 'reference_incomplete')], Z('Z6', 'unknown', target_reason='reference_incomplete'))
+
+import os as _os3
+exec(open(_os3.path.join(_os3.path.dirname(_os3.path.abspath(__file__)), 'vectors_d.py'), encoding='utf-8').read())
