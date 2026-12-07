@@ -29,6 +29,12 @@ final class PublishJournalReader
     {
     }
 
+    /** Gehört dieser Leser zur angegebenen Verbindung? (H3c1, Review PR #115 R1: Verbindungsidentität der Lesesicht) */
+    public function usesConnection(PDO $pdo): bool
+    {
+        return $this->pdo === $pdo;
+    }
+
     /** Reine Lebendigkeitsregel (J5/E73) */
     public static function isAlive(string $status, int $connectionId, mixed $runLockHolder, mixed $mainLockHolder): bool
     {
@@ -130,13 +136,94 @@ final class PublishJournalReader
         $stmt->execute([$serverId]);
         $ids = [];
         foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
-            $active = json_decode((string)$row['changes'], true)['active'] ?? null;
-            if (is_array($active) && ($active['old'] ?? null) === false && ($active['new'] ?? null) === true) {
+            if (self::isReactivation((string)$row['changes'])) {
                 $ids[] = (int)$row['change_set_id'];
             }
         }
         $stmt->closeCursor();
 
         return $ids;
+    }
+
+    /**
+     * H3c1 (E181): Lebendigkeit mehrerer Läufe gebündelt (J5/E73, gleiche Regel wie runAlive): eine Abfrage der Laufzeilen
+     * und eine Abfrage aller Sperren. Innerhalb einer Lesesicht stammen Status und Verbindungs-ID aus der Lesesicht, die
+     * Sperren sind der aktuelle Zustand (IS_USED_LOCK ist nicht transaktional): Ein Lauf, der nach Beginn der Lesesicht
+     * endete, gilt danach als nicht lebendig (konservativ unknown). Keine Sperre wird bezogen.
+     *
+     * @param list<int> $runIds
+     * @return array<int, bool> je angefragter Lauf-ID; unbekannte Läufe false
+     */
+    public function aliveRuns(array $runIds): array
+    {
+        $ids = array_values(array_unique(array_filter(array_map('intval', $runIds), static fn (int $i): bool => $i > 0)));
+        sort($ids);
+        if ($ids === []) {
+            return [];
+        }
+        $out = array_fill_keys($ids, false);
+        $in = implode(', ', array_fill(0, count($ids), '?'));
+        $stmt = $this->pdo->prepare("SELECT id, status, connection_id, DATABASE() AS db FROM publish_runs WHERE id IN ($in) ORDER BY id");
+        $stmt->execute($ids);
+        $rows = array_values(array_filter($stmt->fetchAll(PDO::FETCH_ASSOC), static fn (array $r): bool => $r['status'] === 'running'));
+        $stmt->closeCursor();
+        if ($rows === []) {
+            return $out;
+        }
+        $sel = ['IS_USED_LOCK(?) AS m'];
+        $params = [PublishLedger::MAIN_LOCK];
+        foreach ($rows as $i => $r) {
+            $sel[] = "IS_USED_LOCK(?) AS r$i";
+            $params[] = PublishLedger::runLockName((string)$r['db'], (int)$r['id']);
+        }
+        $stmt = $this->pdo->prepare('SELECT ' . implode(', ', $sel));
+        $stmt->execute($params);
+        $locks = $stmt->fetch(PDO::FETCH_ASSOC);
+        $stmt->closeCursor();
+        foreach ($rows as $i => $r) {
+            $out[(int)$r['id']] = self::isAlive((string)$r['status'], (int)$r['connection_id'], $locks["r$i"], $locks['m']);
+        }
+
+        return $out;
+    }
+
+    /**
+     * H3c1 (E70, E178): Reaktivierungen aller der Zone zugewiesenen Server (Audit-Ereignis server/update, active
+     * false → true), nicht sperrend, mit der Berechtigung in derselben Anweisung ($access: Bedingung aus
+     * ZoneAccess::readableZoneCondition() auf z.id). Interner Fakt des Faktenlesers (keine Ausgabe von Audit-Inhalten).
+     *
+     * @param array{sql: string, params: array<int, int>} $access
+     * @return array<int, list<int>> server_id => Änderungsmengen-IDs (aufsteigend)
+     */
+    public function reactivationsForZone(int $zoneId, array $access): array
+    {
+        $sql = $access['sql'] ?? null;
+        $params = $access['params'] ?? null;
+        if (!is_string($sql) || $sql === '' || !is_array($params) || array_filter($params, static fn ($p): bool => !is_int($p)) !== []) {
+            throw new InvalidArgumentException('Ungültige Berechtigungsbedingung');
+        }
+        $stmt = $this->pdo->prepare(
+            'SELECT zs.server_id, ae.change_set_id, ae.changes FROM zones z JOIN zone_servers zs ON zs.zone_id = z.id'
+            . " JOIN audit_events ae ON ae.entity_type = 'server' AND ae.entity_id = zs.server_id AND ae.action = 'update'"
+            . " WHERE z.id = ? AND ($sql) AND JSON_EXISTS(ae.changes, '$.active') ORDER BY zs.server_id, ae.change_set_id"
+        );
+        $stmt->execute(array_merge([$zoneId], array_values($params)));
+        $out = [];
+        foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+            if (self::isReactivation((string)$row['changes'])) {
+                $out[(int)$row['server_id']][] = (int)$row['change_set_id'];
+            }
+        }
+        $stmt->closeCursor();
+
+        return $out;
+    }
+
+    /** Audit-Inhalt einer Serveränderung ist eine Reaktivierung (active false → true) */
+    private static function isReactivation(string $changes): bool
+    {
+        $active = json_decode($changes, true)['active'] ?? null;
+
+        return is_array($active) && ($active['old'] ?? null) === false && ($active['new'] ?? null) === true;
     }
 }

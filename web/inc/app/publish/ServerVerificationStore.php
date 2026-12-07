@@ -134,6 +134,76 @@ final class ServerVerificationStore
         return $rows;
     }
 
+    /** Spalten der lesenden Synchronisationsfakten (H3c1, E178): feste Liste, keine weiteren Felder */
+    public const SYNC_COLUMNS = ['zone_id', 'server_id', 'zone_name', 'server_name', 'last_state', 'last_reason', 'last_method',
+        'last_served_serial', 'last_file_serial', 'last_file_hash', 'last_run_id', 'last_attempt_id', 'last_observed_at',
+        'verified_serial', 'verified_file_hash', 'verified_run_id', 'verified_at'];
+
+    /**
+     * H3c1 (E178, docs/ARCHITECTURE_HISTORY.md Abschnitt 5o): Beobachtungen aller Server zur Zone $zoneId – nur lesend,
+     * nicht sperrend, mit der Berechtigung in derselben Anweisung. $access ist die Bedingung aus
+     * ZoneAccess::readableZoneCondition() auf die Spalte z.id (aktuelle Zone); ohne Berechtigung oder für eine nicht
+     * (mehr) vorhandene Zone entsteht keine Zeile. last_* ist die aktuelle Beobachtung, verified_* nur historisch (E171).
+     *
+     * @param array{sql: string, params: array<int, int>} $access
+     * @return list<array<string, mixed>> geordnet nach server_id
+     */
+    public function readForZone(int $zoneId, array $access): array
+    {
+        [$sql, $params] = self::accessParts($access);
+        $cols = implode(', ', array_map(static fn (string $c): string => "v.$c", self::SYNC_COLUMNS));
+        $stmt = $this->pdo->prepare("SELECT $cols FROM zones z JOIN zone_server_verification v ON v.zone_id = z.id"
+            . " WHERE z.id = ? AND ($sql) ORDER BY v.server_id");
+        $stmt->execute(array_merge([$zoneId], $params));
+        $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+        $stmt->closeCursor();
+
+        return $rows;
+    }
+
+    /**
+     * H3c1 (Review PR #115, R2): Beobachtungen FRÜHERER Zonen-IDs desselben normalisierten Namens wie die aktuelle Zone
+     * $zoneId (gelöschte Vorgänger; Grundlage der Referenzlückenregel des SerialReferenceReader über rowsForName()). Nur als
+     * interne, namensbezogene Fakten – nie als aktuelle Beobachtung der Zone. Nicht sperrend; Berechtigung auf die aktuelle
+     * Zone (z.id) in derselben Anweisung; Zeilen der aktuellen Zonen-ID liefert ausschließlich readForZone().
+     *
+     * @param array{sql: string, params: array<int, int>} $access
+     * @return list<array<string, mixed>> geordnet nach zone_id, server_id
+     */
+    public function readHistoricForName(int $zoneId, array $access): array
+    {
+        [$sql, $params] = self::accessParts($access);
+        $cols = implode(', ', array_map(static fn (string $c): string => "v.$c", self::SYNC_COLUMNS));
+        $stmt = $this->pdo->prepare("SELECT $cols FROM zones z JOIN zone_server_verification v"
+            . " ON LOWER(TRIM(TRAILING '.' FROM v.zone_name)) = LOWER(TRIM(TRAILING '.' FROM z.name)) AND v.zone_id <> z.id"
+            . " WHERE z.id = ? AND ($sql) ORDER BY v.zone_id, v.server_id");
+        $stmt->execute(array_merge([$zoneId], $params));
+        $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+        $stmt->closeCursor();
+
+        return $rows;
+    }
+
+    /**
+     * @param array<string, mixed> $access
+     * @return array{0: string, 1: list<int>}
+     */
+    private static function accessParts(array $access): array
+    {
+        $sql = $access['sql'] ?? null;
+        $params = $access['params'] ?? null;
+        if (!is_string($sql) || $sql === '' || !is_array($params)) {
+            throw new InvalidArgumentException('Ungültige Berechtigungsbedingung');
+        }
+        foreach ($params as $p) {
+            if (!is_int($p)) {
+                throw new InvalidArgumentException('Ungültige Berechtigungsbedingung');
+            }
+        }
+
+        return [$sql, array_values($params)];
+    }
+
     /** AS5 (D5, E87): Server mit Zeilen für einen normalisierten Zonennamen */
     public function serverIdsForName(string $normName): array
     {

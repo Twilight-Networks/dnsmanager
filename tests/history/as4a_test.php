@@ -356,9 +356,12 @@ t('S02b REQUIRED = Basis plus system_status.fence_domain', $constOf($app, '(func
     && $constOf($app, 'SchemaCheck::REQUIRED["system_status"]["fence_domain"]') === hash('sha256', serialize(['char(36)', 'YES', 'NULL'])));
 $cols = 'zone_protocol|zone_effect|zone_installed_|zone_reload|zone_fence_|conf_protocol|conf_effect|conf_reload|conf_fence_|conf_verify_|cleanup_protocol|cleanup_effect|served_absent|served_still|served_unknown|unassigned_count';
 $hits = trim((string)shell_exec('grep -rlE ' . escapeshellarg($cols) . ' ' . escapeshellarg("$app/web") . ' 2>/dev/null | LC_ALL=C sort'));
-$want = implode("\n", ["$app/web/inc/app/SchemaCheck.php", "$app/web/inc/app/publish/AgentResponseParser.php", "$app/web/inc/app/publish/PublishLedger.php",
-    "$app/web/inc/app/publish/SerialReferenceReader.php"]);   // AS5: lesend für die Referenzermittlung (E78)
-t('S03 neue Journalspalten in web/ nur in SchemaCheck, PublishLedger (Schreiber), AgentResponseParser (Zuordnung) und SerialReferenceReader (lesend, AS5)', $hits === $want, $hits);
+$want = implode("\n", ["$app/web/inc/app/SchemaCheck.php", "$app/web/inc/app/publish/AgentResponseParser.php",
+    "$app/web/inc/app/publish/PublishHistoryReadService.php",   // H3c1: lesend (Publish History, E177)
+    "$app/web/inc/app/publish/PublishLedger.php",
+    "$app/web/inc/app/publish/SerialReferenceReader.php",       // AS5: lesend für die Referenzermittlung (E78)
+    "$app/web/inc/app/publish/ZoneSyncReadService.php"]);       // H3c1: lesend (Faktenleser, E177)
+t('S03 neue Journalspalten in web/ nur in SchemaCheck, PublishLedger (Schreiber), AgentResponseParser (Zuordnung) und den Lesern SerialReferenceReader (AS5), PublishHistoryReadService und ZoneSyncReadService (H3c1)', $hits === $want, $hits);
 
 echo "ERGEBNIS as4a ($iso): $pass bestanden, $fail fehlgeschlagen\n";
 exit($fail === 0 ? 0 : 1);
