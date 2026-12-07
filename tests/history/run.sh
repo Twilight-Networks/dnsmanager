@@ -39,7 +39,7 @@
 #      tests/sync_state_vectors.json (h3c2_pure_test.php; Prüfsumme zusätzlich unabhängig mit sha256sum), statisch
 #      (h3c2_static_test.php; mit H3C2_SCOPE=1 zusätzlich Umfangsnachweis SZ09 gegen H3C2_BASE), Kette über echte
 #      Schreibpfade unter RR und RC (h3c2_test.php, einschließlich gemessener Abfragekomplexität SP) und Mutationsproben
-#      (h3c2_mutation_test.sh, MZ01–MZ41)
+#      (h3c2_mutation_test.sh, MZ01–MZ45)
 # Vergleichsstände der Code-×-Schema-Gruppen sind feste Commits auf main (unabhängig von <Generator-Basis-SHA>):
 #   as3_test.php  ← Stand vor AS3  (AS3_BASE),  as4a_test.php ← Stand vor AS4a (AS4A_BASE = AS3-Code),
 #   as4b_test.php ← Stand vor AS4b (AS4B_BASE = AS4a-Code), as5_test.php ← Stand vor AS5 (AS5_BASE = AS4b-Code, Rückfallstand)

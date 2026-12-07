@@ -8,7 +8,7 @@
  *        Beobachtungen über ServerVerificationStore::recordMonitoring() unter dem Publish-Lock (wie MonitoringService).
  *        Direkte Testzeilen nur in SI07 (nachträglich verschärfte Konfliktwerte) und SC (nebenläufige Verlustmarke).
  *
- * Gruppen (Umgebungsvariable H3C2_ONLY=SI,SA,… beschränkt):
+ * Gruppen (Umgebungsvariable H3C2_ONLY=SI,SA,SO,SC,SR,SK,SP beschränkt):
  *   SI  Kette über echte Schreibpfade: legacy, observe, Monitoring, enforce-Ablehnung, Serial-Konflikt und Auflösung,
  *       laufender und unterbrochener Lauf (J5), gelöschte und neu angelegte Zone desselben Namens (paarweise Konflikte)
  *   SA  Berechtigung und Informationsschutz: Rollen, Entzug, deaktivierte Konten, abweichende Datenbankrolle, gelöschte
@@ -16,6 +16,9 @@
  *   SO  Einzel- und Übersichtsauswertung bei identischem Lesestand (Fakten und Projektion)
  *   SC  Lesekonsistenz: nebenläufige Änderungen während der Lesesicht unsichtbar, ohne Lock-Wait; danach keine
  *       Transaktion und keine Sperre (R6: Abstand zu INNODB_*-Abfragen)
+ *   SR  gebündelte Store-Methoden: gleich den Einzelzonenmethoden, Berechtigung je Anweisung, keine Vermischung der
+ *       aktuellen Zone mit historischen Beobachtungen
+ *   SK  Blockgrenze RUN_CHUNK: vollständige Verarbeitung bei 1000/1001/2001 Läufen, blockweise J5, Anweisungen je Block
  *   SP  Bündelung: gemessene Zahl der SQL-Anweisungen (Questions) bei wachsender Zahl von Zonen, Zielen und Versuchen,
  *       Laufzeit, Speicher
  *
@@ -283,18 +286,30 @@ if ($group('SA')) {
         === ['zoneId', 'zoneName', 'deleted', 'deletedAt', 'state', 'reason', 'readAt', 'timeBasis'], 'SA02',
         'fremde, nicht vorhandene und gelöschte Zone ⇒ null für zoneadmin; gelöscht nur admin (Z0, feste Schlüssel)');
     $fake = new Actor(22, 'h2b_zoneadmin', 'admin', '192.0.2.99');
+    $fakeZ = new Actor(21, 'h2b_admin', 'zoneadmin', '192.0.2.99');
     $dyn = new Actor(24, 'h2b_dyn', 'dyndns', '192.0.2.99');
-    T::ok($S->getZoneSync(H2b::inactive(), 1) === null && $S->listZoneSyncOverview(H2b::inactive())['items'] === []
-        && $S->getZoneSync($fake, 1) === null && $S->listZoneSyncOverview($fake)['items'] === []
-        && $S->getZoneSync($dyn, 1) === null && $S->listZoneSyncOverview($dyn) === null, 'SA03',
-        'deaktiviertes Konto, abweichende Datenbankrolle (admin behauptet, zoneadmin in der DB) und fremde Rolle ⇒ keine Information');
+    $ghost = new Actor(99, 'h2b_unbekannt', 'admin', '192.0.2.99');
+    $ghostZ = new Actor(98, 'h2b_unbekannt_z', 'zoneadmin', '192.0.2.99');
+    // Rückgabevertrag (Review PR #116, R1): null für deaktiviertes, nicht vorhandenes Konto, abweichende DB-Rolle und nicht
+    // zugelassene Rolle – Einzel- und Übersichtspfad
+    T::eq(['inactive' => [null, null], 'fakeAdmin' => [null, null], 'fakeZoneadmin' => [null, null], 'ghost' => [null, null], 'ghostZ' => [null, null],
+        'dyndns' => [null, null]], [
+        'inactive' => [$S->getZoneSync(H2b::inactive(), 1), $S->listZoneSyncOverview(H2b::inactive())],
+        'fakeAdmin' => [$S->getZoneSync($fake, 1), $S->listZoneSyncOverview($fake)],
+        'fakeZoneadmin' => [$S->getZoneSync($fakeZ, 1), $S->listZoneSyncOverview($fakeZ)],
+        'ghost' => [$S->getZoneSync($ghost, 1), $S->listZoneSyncOverview($ghost)],
+        'ghostZ' => [$S->getZoneSync($ghostZ, 1), $S->listZoneSyncOverview($ghostZ)],
+        'dyndns' => [$S->getZoneSync($dyn, 1), $S->listZoneSyncOverview($dyn)]], 'SA03',
+        'deaktiviertes Konto, abweichende Datenbankrolle (beide Richtungen), nicht vorhandenes Konto und nicht zugelassene Rolle ⇒ null (Einzel und Übersicht)');
     $p->exec('DELETE FROM user_zones WHERE user_id = 22');
-    $revoked = [$SZ->getZoneSync($zoneadmin, 1), $SZ->listZoneSyncOverview($zoneadmin)['items']];
+    $revoked = [$SZ->getZoneSync($zoneadmin, 1), $SZ->listZoneSyncOverview($zoneadmin)];
     $p->exec('INSERT INTO user_zones (user_id, zone_id) VALUES (22, 1)');
     $p->exec('UPDATE users SET active = 0 WHERE id = 22');
-    $inactiveZ = $SZ->getZoneSync($zoneadmin, 1);
+    $inactiveZ = [$SZ->getZoneSync($zoneadmin, 1), $SZ->listZoneSyncOverview($zoneadmin)];
     $p->exec('UPDATE users SET active = 1 WHERE id = 22');
-    T::ok($revoked === [null, []] && $inactiveZ === null && $SZ->getZoneSync($zoneadmin, 1) !== null, 'SA04', 'Entzug und Deaktivierung wirken ab dem nächsten Lesevorgang');
+    T::ok($revoked[0] === null && is_array($revoked[1]) && $revoked[1]['items'] === [] && array_keys($revoked[1]) === ['readAt', 'timeBasis', 'items']
+        && $inactiveZ === [null, null] && $SZ->getZoneSync($zoneadmin, 1) !== null && count($SZ->listZoneSyncOverview($zoneadmin)['items']) === 1, 'SA04',
+        'Entzug: aktiver zoneadmin ohne Zuweisung ⇒ reguläre leere Übersicht; Deaktivierung ⇒ null; beides ab dem nächsten Lesevorgang');
     T::throws(LogicException::class, fn () => (new ZoneSyncReadService($p, new ZoneAccess($p), new ActorAccess($p)))->getZoneSync($admin, 1), 'SA05',
         'ohne Sitzungsschlüssel kein Zustandspfad (versiegelte Verweise fail-closed)');
     T::throws(InvalidArgumentException::class, fn () => $S->getZoneSync($admin, 0), 'SA05b', 'ungültige Zonen-ID abgewiesen');
@@ -480,6 +495,49 @@ if ($group('SR')) {
     T::ok(array_keys($st->syncRowsForZones($accA)[0] ?? []) === array_merge(['current_zone_id'], SerialReferenceStore::SYNC_COLUMNS)
         && array_keys($zsv->readForZones($accA)[0] ?? []) === ServerVerificationStore::SYNC_COLUMNS
         && array_keys($hist[0] ?? []) === array_merge(['current_zone_id'], ServerVerificationStore::SYNC_COLUMNS), 'SR08', 'feste Spalten der gebündelten Lesemethoden');
+}
+
+/* ================================================================ SK Blockgrenze RUN_CHUNK und J5 */
+if ($group('SK')) {
+    T::section('SK Blockgrenze RUN_CHUNK = ' . ZoneSyncReadService::RUN_CHUNK . ' (Lauf-IDs und J5)');
+    $questions = static fn (PDO $p): int => (int)$p->query("SHOW SESSION STATUS LIKE 'Questions'")->fetch(PDO::FETCH_NUM)[1];
+    $rowsSK = [];
+    foreach ([1000, 1001, 2001] as $n) {
+        $p = H2b::reset(true);
+        // isolierter Aufbau (Testzeilen): n Läufe im Zustand running ohne Sperren (J5: nicht lebendig) mit je einem
+        // Cleanup-Ergebnis auf Server 1; Zone alpha (Server 1, 2) hat keine Beobachtung ⇒ Grenze 0 ⇒ alle n Läufe referenziert
+        $vals = [];
+        for ($i = 1; $i <= $n; $i++) {
+            $vals[] = sprintf("('all', NULL, 0, 0, 0, 'system', 'cli', '00000000-0000-4000-8000-%012d', 'running')", $i);
+        }
+        foreach (array_chunk($vals, 500) as $chunk) {
+            $p->exec('INSERT INTO publish_runs (kind, requested_zone_id, full_rebuild, connection_id, history_watermark, actor_type, channel, correlation_id, status) VALUES '
+                . implode(', ', $chunk));
+        }
+        $p->exec("INSERT INTO publish_cleanup_results (run_id, server_id, server_name, status, finished_at, removed_conf_count, removed_zone_file_count)"
+            . " SELECT id, 1, 'ns1.h2b.test', 'ok', NOW(6), 0, 0 FROM publish_runs");
+        $runIds = array_map('intval', array_column(H2b::all($p, 'SELECT id FROM publish_runs ORDER BY id'), 'id'));
+        $S = $svc($p, $KEY_A);
+        $f = $S->getZoneSyncFacts($admin, 1);
+        $q0 = $questions($p);
+        $ov = $S->listZoneSyncOverview($admin);
+        $nOv = $questions($p) - $q0 - 1;
+        $q0 = $questions($p);
+        $one = $S->getZoneSync($admin, 1);
+        $nOne = $questions($p) - $q0 - 1;
+        $item = array_values(array_filter($ov['items'], static fn (array $i): bool => $i['zoneId'] === 1))[0] ?? null;
+        $rowsSK[$n] = ['runs' => array_keys($f->runs) === $runIds, 'alive' => array_values(array_unique(array_column($f->runs, 'alive'))) === [false],
+            'cleanup' => count($f->cleanup) === $n && array_values(array_unique(array_column($f->cleanup, 'serverId'))) === [1],
+            'equal' => $norm($item, $admin, $KEY_A) === $norm($one, $admin, $KEY_A), 'rules' => $rules($one), 'ov' => $nOv, 'one' => $nOne];
+        printf("       info Läufe=%d | Übersicht %d Anw. | Einzel %d Anw.\n", $n, $nOv, $nOne);
+    }
+    T::eq(array_fill_keys([1000, 1001, 2001], true), array_map(static fn (array $r): bool => $r['runs'] && $r['alive'] && $r['cleanup'] && $r['equal'], $rowsSK),
+        'SK01', 'vollständige Verarbeitung bei 1000, 1001 und 2001 Läufen: alle Läufe in den Fakten, J5 je Lauf, Cleanup-Zuordnung zur Zone, Übersicht = Einzel');
+    T::eq([1000 => ['Z4', 'unverified', '1:T2', '2:T2'], 1001 => ['Z4', 'unverified', '1:T2', '2:T2'], 2001 => ['Z4', 'unverified', '1:T2', '2:T2']],
+        array_map(static fn (array $r): array => $r['rules'], $rowsSK), 'SK02', 'unveränderte Auswertung über die Blockgrenze hinweg');
+    // je weiterer Block: eine Laufanweisung und eine J5-Abfrage (Status und Sperren: zwei Anweisungen)
+    T::eq([3, 3, 3, 3], [$rowsSK[1001]['ov'] - $rowsSK[1000]['ov'], $rowsSK[2001]['ov'] - $rowsSK[1001]['ov'], $rowsSK[1001]['one'] - $rowsSK[1000]['one'],
+        $rowsSK[2001]['one'] - $rowsSK[1001]['one']], 'SK03', 'Anweisungen wachsen nur blockweise mit der Zahl der Läufe (je 1000: +1 Lauf-, +2 J5-Anweisungen), nie je Zone');
 }
 
 /* ================================================================ SP Bündelung und Abfragekomplexität */

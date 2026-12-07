@@ -2341,6 +2341,21 @@ Zähler über verdeckte Daten. zoneadmin erhält keine globalen IDs (Lauf, Versu
 internen Gründe. Andere Rollen und deaktivierte Konten erhalten `null`; nicht vorhanden und nicht berechtigt ergeben
 identisch `null`.
 
+**Rückgabeverträge (Review PR #116, R1):**
+
+| Fall | `getZoneSync(actor, zoneId)` | `listZoneSyncOverview(actor)` |
+|---|---|---|
+| aktives Konto, zugelassene und in der Datenbank übereinstimmende Rolle | Projektion der Zone; `null`, wenn die Zone nicht vorhanden oder nicht berechtigt ist; gelöschte Zone nur admin (Z0) | reguläre Übersicht `{readAt, timeBasis, items}`, ggf. `items = []` (z. B. zoneadmin ohne Zuweisung) |
+| deaktiviertes Konto | `null` | `null` |
+| nicht vorhandenes Konto | `null` | `null` |
+| abweichende Datenbankrolle (behauptet admin, in der DB zoneadmin bzw. umgekehrt) | `null` | `null` |
+| nicht zugelassene Rolle (weder admin noch zoneadmin) | `null` | `null` |
+
+Die Übersicht prüft das aktive Konto mit übereinstimmender Rolle über `ActorAccess::activeCondition()` als eigene
+Anweisung in derselben Lesesicht; die Berechtigungsbedingung jeder Datenabfrage (`ZoneAccess::readableZoneCondition()`)
+bleibt unverändert bestehen. Der Einzelpfad erhält dasselbe Ergebnis über die Bedingungen der Datenabfragen selbst
+(`readableZoneCondition()` prüft Rolle und Aktivität in der Anweisung; gelöschte Zone über `activeCondition()`).
+
 ### `getZoneSync()` und `listZoneSyncOverview()` – technisches Konzept (M12)
 
 - **Ort:** `ZoneSyncReadService` (Core, `web/inc/app/publish/`): `getZoneSync(Actor, zoneId): ?array` und
@@ -2358,10 +2373,10 @@ identisch `null`.
   genügt (Parametergrenzen); vollständige Historie ohne Zeitfenster (Datenmenge linear, Speicher messen); Cleanup-Zeilen
   eines Servers können mehreren Zonen zugeordnet sein (eine Anweisung ab dem kleinsten Beobachtungsschlüssel, Zuordnung
   je Zone in PHP ohne Verlust); J5 über ein gebündeltes `aliveRuns()`.
-- **Abfragekomplexität:** Ziel ist eine konstante Zahl von Anweisungen (Schätzung etwa 20) unabhängig von Zonen, Zielen,
-  Versuchen und Referenzen – **noch kein Nachweis**. Nachweis in Phase B durch Zählung der Anweisungen (PDO-Hülle) bei
-  1/10/100 Zonen, 1/3 Zielen und wachsender Versuchszahl, Laufzeit- und Speichermessung sowie Gleichheit von Einzel- und
-  Übersichtsauswertung im selben Lesestand. Kein Aufruf von `getZoneSync()` in einer Schleife.
+- **Abfragekomplexität (gemessen, SP und SK):** konstante Zahl von Anweisungen unabhängig von Zonen, Zielen, Versuchen und
+  Referenzen – Übersicht 24 (einschließlich der Kontoprüfung R1), Einzelpfad 23, gezählt über die MariaDB-Statusvariable
+  `Questions` bei 10–105 Zonen, 1–3 Zielen und 1–3 Läufen; Übersicht = Einzelauswertung im selben Lesestand. Kein Aufruf
+  von `getZoneSync()` in einer Schleife.
 - **Umfang der Übersicht:** nur bestehende, autorisierte Zonen (gelöschte nur über `getZoneSync()`, admin), Ordnung nach
   Zonenname und ID, keine Seitenaufteilung in H3c2.
 
@@ -2458,19 +2473,28 @@ gleichem Schlüssel, A4-Gleichschlüssel, Basis `monitoring_watermark`) gelten d
   neu angelegte Zone mit paarweisem Konflikt), SA Berechtigung und Informationsschutz, SO Einzel- = Übersichtsauswertung
   (auch gebündelte Fakten = Einzelfakten im selben Lesestand), SC Lesekonsistenz mit nebenläufigem Publish, Monitoring und
   Verlustmarke (R6-Abstand), SR gebündelte Store-Methoden, SP gemessene Anweisungszahl (MariaDB-Statusvariable
-  `Questions`) bei 10–105 Zonen, 1–3 Zielen und 1–3 Läufen mit Laufzeit und Speicher.
+  `Questions`) bei 10–105 Zonen, 1–3 Zielen und 1–3 Läufen mit Laufzeit und Speicher, SK Blockgrenze `RUN_CHUNK` bei
+  1000/1001/2001 Läufen (Review PR #116).
 - `tests/history/h3c2_static_test.php` SZ01–SZ09 (reiner Evaluator, Projektion ohne Serialisierung, `last_*` und
   RFC 1982, Zustandsableitung nur im Core, gebündelte Leser, eine Lesesicht und keine Anweisung je Zone, Feldlisten,
   Vektorintegrität, Umfang mit `H3C2_SCOPE=1`).
-- `tests/history/h3c2_mutation_test.sh` mit `h3c2_mutations.php` (MZ01–MZ41).
+- `tests/history/h3c2_mutation_test.sh` mit `h3c2_mutations.php` (MZ01–MZ45).
 - **Gezielte Anpassungen bestehender H3c1-Prüfungen** (gleiche IDs und Semantik, keine Abschwächung): SS06 erlaubt den
   Evaluator als einzigen weiteren Core-Abnehmer der Fakten; SS09 prüft statt „kein Evaluator“ nun „Evaluator und
   Projektion nur als eigene Dateien, keine Zustandsableitung in den H3c1-Lesepfaden“; MC11, MC14, MC19, MC21, MC26 zielen
   auf die Fundstellen des gebündelten Lesers, MC31 auf die unveränderte Einzelmethode (eindeutig mit der Folgezeile).
   `H3C1_SCOPE=1` (SS11) gilt wie `H3B_SCOPE=1` nur für den Stand des jeweiligen PR.
 
+**Blockgrenze und J5 (Review PR #116):** Lauf-IDs werden in Blöcken zu `RUN_CHUNK` = 1000 gelesen; die gebündelte
+J5-Lebendigkeit (`PublishJournalReader::aliveRuns()`, unverändert) wird ebenfalls blockweise über die Läufe im Status
+`running` aufgerufen. Begründung der Grenze: `aliveRuns()` bindet je laufendem Lauf zwei Parameter-Positionen (Status-
+und Sperrabfrage); nach dem Laufvertrag bleibt durch J6 höchstens der zuletzt unterbrochene Lauf bis zum nächsten
+Laufbeginn `running`, die Blockbildung sichert die Parametergrenze aber unabhängig von dieser Invariante. Nachweis SK:
+vollständige Fakten, J5 je Lauf, Cleanup-Zuordnung und unveränderte Auswertung bei 1000, 1001 und 2001 Läufen; je
+weiterem Block genau eine Lauf- und zwei J5-Anweisungen, nie eine Anweisung je Zone.
+
 **Grenzen:** Die Zahl der Anweisungen ist konstant, solange die Zahl verschiedener referenzierter Läufe unter
-`RUN_CHUNK` liegt (darüber eine Anweisung je 1000 Läufe, nie je Zone). Die Datenmenge wächst linear mit der vollständigen
+`RUN_CHUNK` liegt (darüber blockweise, nie je Zone). Die Datenmenge wächst linear mit der vollständigen
 Historie (kein Zeitfenster, keine Begrenzung von Nachweisen). Die Einschränkungen aus A4 und die Voraussetzungen A1, A6,
 A7, V1–V4 gelten unverändert; P und die Zustände sind keine Discard-Freigabe (H4 prüft unter Sperren erneut).
 
@@ -3000,7 +3024,8 @@ Generators für `render_hash`; Entfernung der ungenutzten Tabelle `deployments` 
 
 | Datum | Änderung |
 |---|---|
-| 07.12.2026 | H3c2 Phase B umgesetzt: `ZoneSyncEvaluator`, Ergebnisobjekte, `SyncViewPolicy`, `getZoneSync()`, `listZoneSyncOverview()`, gemeinsamer gebündelter Faktenleser mit lesenden Store-Erweiterungen, `REF_RUN` öffentlich; Tests h3c2_pure/h3c2 (RR, RC)/h3c2_static/h3c2_mutation (MZ01–MZ41), gezielte Anpassung H3c1 SS06/SS09 und MC11/MC14/MC19/MC21/MC26/MC31; Klarstellung `monitoring` ≙ `zone_verify`; eingefrorene Vektoren unverändert |
+| 07.12.2026 | Review PR #116 (H3c2 Abschluss): R1 Rückgabevertrag der Übersicht (`null` für deaktiviertes, nicht vorhandenes Konto, abweichende DB-Rolle, nicht zugelassene Rolle; Kontoprüfung über `ActorAccess::activeCondition()` in derselben Lesesicht); R2 Mutationsprobe für den gebündelten historischen Leser (MZ42); Blockgrenze `RUN_CHUNK` und blockweise J5 mit Nachweis SK; Mutationsproben MZ01–MZ45; Vektoren unverändert |
+| 07.12.2026 | H3c2 Phase B umgesetzt: `ZoneSyncEvaluator`, Ergebnisobjekte, `SyncViewPolicy`, `getZoneSync()`, `listZoneSyncOverview()`, gemeinsamer gebündelter Faktenleser mit lesenden Store-Erweiterungen, `REF_RUN` öffentlich; Tests h3c2_pure/h3c2 (RR, RC)/h3c2_static/h3c2_mutation (MZ01–MZ45), gezielte Anpassung H3c1 SS06/SS09 und MC11/MC14/MC19/MC21/MC26/MC31; Klarstellung `monitoring` ≙ `zone_verify`; eingefrorene Vektoren unverändert |
 | 07.12.2026 | H3c2 Phase A abgeschlossen: M1–M16 und A1–A6 bestätigt; abschließende Präzisierungen B1 (schreibbezogene Lücke vor dem agent_check von S_t) und B2 (Beobachtungsverlust mit Versuchs-ID kein Ausschluss des gebundenen Abschlusses); Vektoren 134 (3 neu, 131 unverändert), SHA-256 `6ebf9dd0…c17d`, eingefroren; Phase B freigegeben |
 | 07.12.2026 | Review PR #116 (H3c2 Phase A): A1 Lage historischer Beobachtungen nur mit übereinstimmenden Ordnungsmerkmalen; A2 Neuheitsnachweis N statt bloßem accept, idempotenter accept überwindet keine schreibbezogene Lücke; A3 gebundener Abschluss (intent, geordneter accept, vor M_t) und M_t als Voraussetzung, KR mit Konfliktzeile vor dem accept und bekannten vs. nicht bestimmbaren Werten; A4 Monitoring-Gleichschlüssel; A5 `residue_inactive_unobserved`, Beobachtungsschlüssel mit Basis, fail-closed-Projektion; A6 M16 entschieden, Abschnitte 9/10 bereinigt; Vektoren 131 (2 Erwartungen geändert, 19 neu), SHA-256 `e5c6eb54…7b96`; Erzeugung als Review-Hilfe |
 | 07.12.2026 | H3c2 Phase A: Abschnitt 5p (präzisierte Ziel- und Zonenmatrix mit B1-Einordnung und Regel T13e, KR relativ zu S_t, P und Rückstände, interner Ergebnis- und öffentlicher Feldvertrag, Konzept der gebündelten Übersicht, Entscheidungsvorschläge M1–M16), normative Vektoren `tests/sync_state_vectors.json` (112, SHA-256 `d4230ecd…694b1b`), Register E187–E190 (vorgeschlagen); keine Implementierung |

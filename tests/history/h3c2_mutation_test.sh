@@ -1,6 +1,6 @@
 #!/bin/bash
 # Datei: tests/history/h3c2_mutation_test.sh
-# Zweck: H3c2 – Mutationsproben MZ01–MZ41 (Definitionen in h3c2_mutations.php) für Evaluator, Projektion und gebündelten
+# Zweck: H3c2 – Mutationsproben MZ01–MZ45 (Definitionen in h3c2_mutations.php) für Evaluator, Projektion und gebündelten
 #        Leser. Jede Probe ändert genau eine Stelle einer Kopie der Anwendung (exakter, eindeutiger Textersatz, sonst FAIL)
 #        und muss von der angegebenen Suite erkannt werden (Exitcode ≠ 0). Grundlage ist ein grüner Lauf der Suiten auf der
 #        unveränderten Kopie (Vorprüfung). Die eingefrorene Vektordatei wird nie verändert.

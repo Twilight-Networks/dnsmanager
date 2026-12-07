@@ -1,7 +1,7 @@
 <?php
 /**
  * Datei: tests/history/h3c2_mutations.php
- * Zweck: Definitionen der H3c2-Mutationsproben MZ01–MZ41 (h3c2_mutation_test.sh). Jede Probe ändert genau eine Stelle
+ * Zweck: Definitionen der H3c2-Mutationsproben MZ01–MZ45 (h3c2_mutation_test.sh). Jede Probe ändert genau eine Stelle
  *        (exakter, eindeutiger Textersatz) und muss von der angegebenen Suite erkannt werden:
  *        pure = h3c2_pure_test.php, static = h3c2_static_test.php, db:<Gruppen> = h3c2_test.php RR, h3c1:<Gruppen> = h3c1_test.php RR.
  *
@@ -262,4 +262,28 @@ N, 'pure', 'A3/KR: verspätet gespeicherter Konflikt nach dem auflösenden accep
 O, <<<'N'
             if ((int)$c['run_id'] < min($bounds)) {
 N, 'db:SO', 'Cleanup-Grenze der Übersicht nicht je Zone (gebündelte Fakten ≠ Einzelfakten)'],
+    ['MZ42', $SV, <<<'O'
+ AND v.zone_id <> z.id"
+            . " WHERE ($sql)" . ($zoneId === null ? '' : ' AND z.id = ?') . ' ORDER BY z.id, v.zone_id, v.server_id');
+O, <<<'N'
+"
+            . " WHERE ($sql)" . ($zoneId === null ? '' : ' AND z.id = ?') . ' ORDER BY z.id, v.zone_id, v.server_id');
+N, 'db:SR', 'R2 (Review #116): gebündelter historischer Leser liefert die aktuelle Zone zusätzlich als historische Beobachtung'],
+    ['MZ43', $R, <<<'O'
+            if ($acc === null || $adm === null
+                || (int)
+O, <<<'N'
+            if ($acc === null || $adm === null || false
+                && (int)
+N, 'db:SA', 'R1 (Review #116): Übersicht ohne Prüfung des aktiven Kontos mit übereinstimmender Rolle'],
+    ['MZ44', $R, <<<'O'
+'running')), self::RUN_CHUNK) as $runningChunk) {
+O, <<<'N'
+'running')), PHP_INT_MAX) as $runningChunk) {
+N, 'db:SK', 'J5-Lebendigkeit nicht blockweise (Parametergrenze)'],
+    ['MZ45', $R, <<<'O'
+        foreach (array_chunk($allRuns, self::RUN_CHUNK) as $chunk) {
+O, <<<'N'
+        foreach (array_chunk(array_slice($allRuns, 0, self::RUN_CHUNK), self::RUN_CHUNK) as $chunk) {
+N, 'db:SK', 'Läufe jenseits des ersten Blocks gehen verloren'],
 ];

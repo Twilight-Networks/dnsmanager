@@ -99,8 +99,12 @@ final class ZoneSyncReadService
     /**
      * H3c2: gebündelte Zustandsübersicht aller berechtigten, bestehenden Zonen in EINER Lesesicht (Ordnung: Zonenname, ID).
      * Dieselbe Auswertung und Projektion wie getZoneSync(); gelöschte Zonen nur über getZoneSync() (admin).
+     * Rückgabevertrag (Review PR #116, R1): reguläre Übersicht (ggf. items = []) nur für ein aktives Konto mit zugelassener,
+     * in der Datenbank übereinstimmender Rolle (ActorAccess::activeCondition, geprüft in derselben Lesesicht); deaktiviertes
+     * oder nicht vorhandenes Konto, abweichende Datenbankrolle und nicht zugelassene Rolle ⇒ null. Die Berechtigung in jeder
+     * Datenabfrage (readableZoneCondition) bleibt unverändert bestehen.
      *
-     * @return array{readAt: string, timeBasis: array, items: list<array<string, mixed>>}|null null = Rolle ohne Zonensicht
+     * @return array{readAt: string, timeBasis: array, items: list<array<string, mixed>>}|null null = keine Zustandssicht
      *
      * @throws LogicException ohne Sitzungsschlüssel (HistoryRefSealer) oder bei bereits offener Transaktion
      */
@@ -111,7 +115,9 @@ final class ZoneSyncReadService
         return $this->snapshot->run(function (ReadSnapshot $s) use ($actor, $policy): ?array {
             $readAt = HistoryTime::normalize((string)$this->pdo->query('SELECT NOW(6)')->fetchColumn());
             $acc = $this->access($actor);
-            if ($acc === null) {
+            $adm = $this->actorAccess->activeCondition($actor);
+            if ($acc === null || $adm === null
+                || (int)($this->all('SELECT (' . $adm['sql'] . ') AS active', array_values(array_map('intval', $adm['params'])))[0]['active'] ?? 0) !== 1) {
                 return null;
             }
             $facts = $this->readFacts($acc, null, $readAt, $s);
@@ -360,7 +366,12 @@ final class ZoneSyncReadService
                     'startedAt' => HistoryTime::normalize((string)$r['started_at']), 'finishedAt' => self::ts($r['finished_at'])];
             }
         }
-        $alive = $runRows === [] ? [] : (new PublishJournalReader($this->pdo))->aliveRuns(array_keys(array_filter($runRows, static fn (array $r): bool => $r['status'] === 'running')));
+        // J5 gebündelt; Lauf-IDs in Blöcken zu RUN_CHUNK (Parametergrenze). Durch J6 bleibt höchstens der zuletzt
+        // unterbrochene Lauf bis zum nächsten Laufbeginn 'running'; die Blockbildung sichert die Grenze unabhängig davon.
+        $alive = [];
+        foreach (array_chunk(array_keys(array_filter($runRows, static fn (array $r): bool => $r['status'] === 'running')), self::RUN_CHUNK) as $runningChunk) {
+            $alive += (new PublishJournalReader($this->pdo))->aliveRuns($runningChunk);
+        }
         foreach ($runRows as $id => $r) {
             $runRows[$id]['alive'] = $alive[$id] ?? false;
         }
