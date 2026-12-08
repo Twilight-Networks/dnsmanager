@@ -123,3 +123,7 @@
     .dm-hist-meta dd, .dm-hist-fields dd { margin-bottom: 6px; }
     .dm-hist-rev-links { margin-left: 0; }
 }
+
+/* ---------- Synchronisationsdetails (H3e, pages/zone_sync.php) ---------- */
+.dm-hist-sync-targets td { vertical-align: top; }
+.dm-hist-sync-targets td:first-child { overflow-wrap: anywhere; }

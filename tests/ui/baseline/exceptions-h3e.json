@@ -1,0 +1,19 @@
+{
+  "_comment": "H3e (docs/ui/H3E.md): neue Einstiege History (pages/history.php?zone=N) und Synchronisationsdetails (pages/zone_sync.php?zone=N) auf den Zonen- und Record-Seiten für admin und zoneadmin. Abgeleitet aus dem Golden-Vergleich gegen die Ausgangsbasis c745c56. Freigabe nur des Felds contract; der enge Nachweis (nur diese Linkpaare für berechtigte Zonen, Formulare unverändert, nichts entfernt) erfolgt mit contract_diff.php im Modus h3e.",
+  "page/admin/records_add": ["contract"],
+  "page/admin/records_edit3": ["contract"],
+  "page/admin/records_z1": ["contract"],
+  "page/admin/records_z2": ["contract"],
+  "page/admin/records_z3": ["contract"],
+  "page/admin/zones": ["contract"],
+  "page/admin/zones_add": ["contract"],
+  "page/admin/zones_edit1": ["contract"],
+  "page/admin/zones_edit2": ["contract"],
+  "page/zoneadmin/records_add": ["contract"],
+  "page/zoneadmin/records_edit3": ["contract"],
+  "page/zoneadmin/records_z1": ["contract"],
+  "page/zoneadmin/zones": ["contract"],
+  "page/zoneadmin/zones_add": ["contract"],
+  "page/zoneadmin/zones_edit1": ["contract"],
+  "page/zoneadmin/zones_edit2": ["contract"]
+}

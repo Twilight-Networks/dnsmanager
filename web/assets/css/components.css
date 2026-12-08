@@ -226,6 +226,18 @@ html.no-js .toast .btn-close { display: none; }
 .dm-zones-table .dm-col-name a { color: inherit; text-decoration: none; border-bottom: 1px dotted var(--dm-border); }
 .dm-zones-table .dm-col-name a:hover { color: var(--dm-accent-text); }
 .dm-zones-table .dm-col-status { white-space: nowrap; }
+/* H3e: fachlicher Synchronisationszustand (Link auf die Details) und darunter der History-Einstieg der Zone; Bedeutung
+   über Text und Symbol, nicht nur Farbe. Der Text darf an Wortgrenzen umbrechen, damit die Zonenliste auf dem Desktop
+   ohne seitliches Scrollen auskommt; position: relative hält die visually-hidden-Texte im Scrollcontainer (375 px). */
+.dm-zones-table .dm-col-sync .dm-chip { white-space: normal; }
+.dm-sync-cell { position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 3px; }
+.dm-sync-history { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--dm-text-2); text-decoration: none; }
+.dm-sync-history .bi { width: 12px; height: 12px; }
+.dm-sync-history:hover { color: var(--dm-accent-text); text-decoration: underline; }
+.dm-sync-history:focus-visible { outline: 2px solid var(--dm-accent); outline-offset: 2px; border-radius: 3px; }
+.dm-sync-link { text-decoration: none; border-radius: 6px; }
+.dm-sync-link:hover .dm-chip { text-decoration: underline; }
+.dm-sync-link:focus-visible { outline: 2px solid var(--dm-accent); outline-offset: 2px; }
 .dm-zones-table .dm-col-servers { min-width: 180px; }
 .dm-zones-table .dm-col-desc { max-width: 0; width: 22%; color: var(--dm-text-2); }
 .dm-server-chip { display: inline-block; margin: 1px 0; }

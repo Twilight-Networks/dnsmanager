@@ -10,6 +10,10 @@
  * - Rechter Editor (edit_id bzw. add_new, D2) mit templates/zone_editor_form.php. Ohne JavaScript übernimmt
  *   „Typ übernehmen“ bei der Anlage den Zonentyp per POST auf diese Seite (CSRF-geprüft, keine Schreiboperation).
  * - Zonenprüfung (named-checkzone-Ergebnisse) als Hinweis mit aufklappbaren Details.
+ * - H3e: Spalte „Synchronisation“ mit dem fachlichen Zustand aus EINEM gebündelten Aufruf von
+ *   ZoneSyncReadService::listZoneSyncOverview() (Zuordnung nach Zonen-ID, Link auf pages/zone_sync.php); ohne Projektion
+ *   „nicht verfügbar“, nie ein positiver Zustand. Der operative Status bleibt davon getrennt. Je Zone ein Einstieg in die
+ *   zentrale History mit vorausgewähltem Zonenfilter (pages/history.php?zone=<id>).
  */
 
 define('IN_APP', true);
@@ -20,6 +24,7 @@ require_once __DIR__ . '/../inc/app/zones/ZoneReadService.php';
 require_once __DIR__ . '/../inc/app/zones/SoaMname.php';
 require_once __DIR__ . '/../inc/web/web_adapter.php';
 require_once __DIR__ . '/../inc/web/zone_view.php';
+require_once __DIR__ . '/../inc/web/zone_sync_view.php';
 include __DIR__ . '/../templates/layout.php';
 
 $edit_id = isset($_GET['edit_id']) ? (int)$_GET['edit_id'] : null;
@@ -32,6 +37,8 @@ $zoneReadService = new ZoneReadService($pdo, new ZoneAccess($pdo));
 $view = zoneViewAll($zoneReadService, $actor);
 $zones = $view['zones'];
 $overview = $view['overview'];
+// H3e: fachlicher Synchronisationszustand aller sichtbaren Zonen in einem gebündelten Aufruf (keine Abfrage je Zeile)
+$syncMap = $zones === [] ? ['available' => true, 'items' => []] : zone_sync_overview_map($pdo, $actor);
 
 // Bearbeitung: nur für eine in der Liste sichtbare Zone; getZone prüft die Berechtigung erneut (E26)
 $zone_edit = null;
@@ -90,6 +97,9 @@ $addButton = $isAdmin ? '<a href="pages/zones.php?add_new=1" class="btn btn-succ
 echo ui_page_header($LANG['dns_zones'], ['subtitle' => sprintf($LANG['zones_count'], count($zones)), 'actionsHtml' => $addButton]);
 
 // Zonenprüfung: Gesamtbewertung und Problemeinträge aus dem Core (getZoneStatusOverview), hier nur Darstellung
+if (!$syncMap['available']) {
+    echo ui_notice('info', $LANG['history_sync_overview_unavailable']);
+}
 if ($overview['hasErrors'] || $overview['hasWarnings']) {
     $variant = $overview['hasErrors'] ? 'err' : 'warn';
     echo '<details class="dm-card dm-diagnostics dm-diagnostics-' . $variant . '"><summary class="dm-card-head">'
@@ -111,6 +121,7 @@ if ($zones === []) {
 } else {
     echo '<div class="table-responsive"><table class="dm-table dm-zones-table"><thead><tr>'
         . '<th>' . ui_e($LANG['name']) . '</th><th>' . ui_e($LANG['zone_col_status']) . '</th>'
+        . '<th>' . ui_e($LANG['history_sync_col']) . '</th>'
         . '<th class="dm-col-num">' . ui_e($LANG['records']) . '</th><th class="dm-col-num">TTL</th>'
         . '<th>' . ui_e($LANG['dns_servers']) . '</th><th>' . ui_e($LANG['description']) . '</th>'
         . '<th class="dm-col-actions">' . ui_e($LANG['actions']) . '</th></tr></thead><tbody>';
@@ -119,7 +130,7 @@ if ($zones === []) {
         if ($group === []) {
             continue;
         }
-        echo '<tr class="dm-group-row"><td colspan="7">' . ui_e($title) . ' <span class="dm-group-count">' . count($group) . '</span></td></tr>';
+        echo '<tr class="dm-group-row"><td colspan="8">' . ui_e($title) . ' <span class="dm-group-count">' . count($group) . '</span></td></tr>';
         foreach ($group as $z) {
             $isCurrent = $edit_id === $z['id'] && $zone_edit !== null;
             echo '<tr' . ($isCurrent ? ' class="dm-current"' : '') . '>';
@@ -130,6 +141,11 @@ if ($zones === []) {
             echo '<td class="dm-mono dm-col-name' . ($longName ? ' dm-col-name-long' : '') . '"><a href="pages/records.php?zone_id=' . $z['id'] . '">' . $nameHtml . '</a>'
                 . ($type === 'reverse' && $z['prefixLength'] !== null ? ' <span class="dm-muted">/' . (int)$z['prefixLength'] . '</span>' : '') . '</td>';
             echo '<td class="dm-col-status">' . zoneViewStatusHtml($z) . '</td>';
+            // H3e: Zustand (Link auf die Details) und darunter der History-Einstieg der Zone (Platzbedarf, docs/ui/H3E.md)
+            echo '<td class="dm-col-sync"><div class="dm-sync-cell">' . zone_sync_overview_cell($syncMap, (int)$z['id'], (string)$z['name'])
+                . ' <a class="dm-sync-history" href="' . ui_e(zone_history_url((int)$z['id'])) . '" title="'
+                . ui_e(sprintf($LANG['history_zone_open'], (string)$z['name'])) . '">' . ui_icon('list') . ui_e($LANG['menu_history'])
+                . '<span class="visually-hidden"> – ' . ui_e((string)$z['name']) . '</span></a></div></td>';
             echo '<td class="dm-col-num">' . (int)$z['recordCount'] . '</td>';
             echo '<td class="dm-col-num">' . ($z['ttl'] === null ? '' : (int)$z['ttl']) . '</td>';
             echo '<td class="dm-col-servers">' . zoneViewServersHtml($z) . '</td>';
