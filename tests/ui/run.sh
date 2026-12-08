@@ -14,7 +14,7 @@
 #   UIG_FENCE_DOMAIN=<uuid> run.sh …            AS4b: Fencing-Domäne in Testkonfiguration (FENCE_DOMAIN) und Vorlage
 #                                                (system_status.fence_domain) setzen; ohne: Publish fail-closed (AS4b)
 #   UIG_FENCE_DOMAIN=<uuid> run.sh h3d <SHA>     H3d: History-Oberfläche (tests/ui/h3d.php unter RR und RC; Testdaten über die
-#                                                echten Schreibpfade); UIG_H3D_MUTATIONS=1 zusätzlich Mutationsproben MU01–MU12
+#                                                echten Schreibpfade); UIG_H3D_MUTATIONS=1 zusätzlich Mutationsproben MU01–MU16
 #   UIG_H3D_DATA=1 run.sh serve <SHA>           H3d: Testkopie zusätzlich mit den History-Testdaten (Screenshots)
 #
 # Ablauf: eigener GitHub-Klon → git archive des Commits nach /tmp/dnsmgr-uig/app; Konfiguration aus
@@ -170,7 +170,7 @@ fi
 if [ "$MODE" = h3d ]; then
   # H3d (docs/ui/H3D.md): History-Oberfläche unter REPEATABLE READ und READ COMMITTED (Sitzungsisolation der Testkopie);
   # Testdaten einmal je Lauf, Sicherung in dnsmgr_uig_h3s (beim Aufräumen entfernt). H3D_BASE (optional) = Basis-Commit
-  # für den Umfangsnachweis HG04. UIG_H3D_MUTATIONS=1: Mutationsproben MU01–MU12 auf der Testkopie.
+  # für den Umfangsnachweis HG04. UIG_H3D_MUTATIONS=1: Mutationsproben MU01–MU16 auf der Testkopie.
   [ -f $T/app/web/pages/history.php ] || { echo "ABBRUCH: Commit ohne History-Oberfläche"; exit 1; }
   rc=0
   for iso in RR RC; do echo "--- H3d $iso"; H3D_ISO=$iso php $H/h3d.php "$(cd $H/../.. && pwd)" || rc=1; done

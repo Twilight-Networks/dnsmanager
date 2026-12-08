@@ -1032,5 +1032,5 @@ return [
     'history_diag_servedStillCount' => 'Noch ausgeliefert',
     'history_diag_servedUnknownCount' => 'Auslieferung unbekannt',
     'history_diag_unassignedCount' => 'Nicht zugewiesen',
-    'history_diag_other' => 'weitere Angabe',
+    'history_diag_zoneDeleted' => 'Zone gelöscht',
 ];

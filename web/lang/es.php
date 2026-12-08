@@ -1032,5 +1032,5 @@ return [
     'history_diag_servedStillCount' => 'Aún servidas',
     'history_diag_servedUnknownCount' => 'Servicio desconocido',
     'history_diag_unassignedCount' => 'No asignadas',
-    'history_diag_other' => 'dato adicional',
+    'history_diag_zoneDeleted' => 'Zona eliminada',
 ];

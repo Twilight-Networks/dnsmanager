@@ -51,7 +51,7 @@ Alle Endpunkte: `common.php` (Login-Pflicht, Session-Revalidierung, Sicherheits-
 | `pages/history.php` | Filter `range`, `from`, `to`, `category`, `zone`, `operation`, `actor`, `channel`, `server`, `result`; Position `asof`, `cursor`; Formularkennung `f=1` | 200 Liste; 400 ungültiger Filter (Hinweis, Zurücksetzen); 400 ungültiger oder nicht mehr passender Cursor (Hinweis, erste Seite mit denselben Filtern) |
 | `pages/history_event.php` | `type` = `cs` \| `run`, `ref`; optional `fragment=1`; Rückkehrkontext `h_*` | 200 Detail (Seite bzw. Fragment); 404 einheitlich für nicht vorhanden, nicht berechtigt, ungültige Referenz oder ungültiger Typ |
 | `pages/history_revision.php` | `zone`, `rev`; `h_*` | 200 Revision mit Snapshot, Diff und Veröffentlichungen; 404 einheitlich |
-| `pages/history_compare.php` | `zone`; optional `from`, `to`, `rcursor`; `h_*` | 200 Auswahl bzw. Vergleich; 404 einheitlich für Zone/Revision; 400 ungültiger Revisionslisten-Cursor |
+| `pages/history_compare.php` | `zone`; optional `from`, `to`, `rcursor`; `h_*` | 200 Auswahl bzw. Vergleich; 404 einheitlich für Zone/Revision, auch für eine leere Folgeseite eines gültigen Cursors (Entzug, Löschung; Review R2); 400 ungültiger Revisionslisten-Cursor |
 
 - **Fehlerantworten** enthalten nie Ausnahmetexte, SQL, Pfade, Referenzinhalte oder Objektbezeichnungen. Unerwartete
   Fehler: 500 mit allgemeinem Text, Log `event=history_error` nur mit Endpunkt und Ausnahmeklasse.
@@ -148,6 +148,8 @@ aus der Implementierung.
 | HA14 | gelöschte Zone: admin Revision lesbar, zoneadmin 404 | wie Vertrag |
 | HA15 | Darstellung ≠ Autorisierung: direkter Aufruf aller Detailpfade mit gültig aussehenden Parametern ohne Recht | 404 |
 | HA16 | Breadcrumb und aktive Navigation auf allen vier Endpunkten | „History“ aktiv |
+| HA17 | Review R2: zoneadmin, Revisionsliste > 50, tatsächlich ausgegebener Cursor, danach Entzug der Zone | Folgeseite (auch mit `from`/`to`) 404 mit demselben Text wie nicht vorhandene Zone, keine Auswahl, keine Metadaten |
+| HA18 | Review R2: Revisionscursor nach Löschung der Zone (echter Löschpfad) | zoneadmin 404 wie nicht vorhanden; admin liest die gelöschte Zone weiter (200) |
 
 ### B – Referenzen und Sitzungsschlüssel
 
@@ -193,6 +195,7 @@ aus der Implementierung.
 | HC19 | Akteur nicht (mehr) in den Optionen | Filter aktiv, neutrale Bezeichnung, kein Name/keine ID |
 | HC20 | manipulierte Akteursreferenz | 400 ungültiger Filter |
 | HC21 | `asof` in der Zukunft | 400 |
+| HC22 | Review R1: gefilterte Folgeseite mit Akteursfilter; Fragment über die tatsächliche `data-dm-hist-src` der Liste | alle Fragmentlinks tragen den vollständigen `h_*`-Kontext (Filter, Akteur, `asof`, Cursor); Ereignis-, Revisions-, Vergleichs- und Verknüpfungsziel führen zur selben Seite zurück; Ereignisidentitäten vor und nach der Rückkehr gleich |
 
 ### D – Fachliche Darstellung
 
@@ -218,6 +221,7 @@ aus der Implementierung.
 | HD18 | Zeitbasis | Wanduhrzeit unverändert, Kennzeichnung sichtbar, keine Zeitzone/kein Alter |
 | HD19 | Publish ≠ Synchronisation | kein Wort „synchron“ als Ergebnis; Hinweis vorhanden |
 | HD20 | Vergleich: fehlende Revision, Revisionsliste > 100 mit Paginierung | 404 bzw. alle Revisionen über Folgeseiten erreichbar |
+| HD23 | Review R3: registrierter Zonenversuch ohne Zielzeilen (`target_count` 0; einziger Server vorübergehend inaktiv) | admin: Versuchsdiagnose sichtbar, „Keine Zielserver registriert“, kein erfundenes Ziel; zoneadmin ohne Diagnose |
 
 ### E – Informationsabfluss und sichere Ausgabe
 
@@ -244,6 +248,17 @@ aus der Implementierung.
 | HF05 | Nachladen nur beim Öffnen; Fehlerzustand bei 404/Netzfehler; erneutes Öffnen lädt neu | Browserprüfung |
 | HF06 | Tastatur, sichtbarer Fokus, `aria-expanded`/`details` | Browserprüfung |
 | HF07 | CSP enforce und report-only | keine Verstöße |
+| HF08 | Review R1, Browser mit JavaScript (`h3d_browser.ps1`, Schritt `context-flow`): Akteursfilter über das Formular, Folgeseite, Zeile aufklappen, aus dem Fragment Vollansicht bzw. Revision öffnen, „Zurück zur History“ | Fragmentlinks mit Kontext, Ziel mit Kontext, Rückkehr auf dieselbe URL-Semantik und dieselben Zeilen |
+
+### R – Darstellung der Admin-Diagnose (Review R3, ohne Datenbank)
+
+| ID | Fall | Erwartung |
+|---|---|---|
+| HR01 | synthetischer Lauf im Vertragsformat von `getPublishRun()` | alle Felder der Kataloge Versuch, Zonenkanal, Konfigurationskanal (mit Verifikation) und Cleanup mit eigener Bezeichnung, keine Rückfallbezeichnung |
+| HR02 | unbekanntes zusätzliches Feld mit Sentinel in Lauf, Versuch, Ziel, Kanälen und Cleanup | nicht ausgegeben |
+| HR03 | Diagnosewerte mit HTML/Script, Servername mit HTML | escapt |
+| HR04 | Versuch ohne Zielzeilen | versuchsbezogene Admin-Diagnose sichtbar |
+| HR05 | Lauf in zoneadmin-Form | keine Diagnosebereiche, nur öffentlicher Zustand und Grund |
 
 ### G – Statisch
 
@@ -284,6 +299,22 @@ aus der Implementierung.
 | MU10 | Vorabladung der Details in der Liste | HF02, HH01 |
 | MU11 | Publish „published“ als „synchron“ bezeichnet | HD19 |
 | MU12 | Akteursfilter still entfernt, wenn nicht in Optionen | HC19 |
+| MU13 | Fragment-URL ohne Listenkontext (Review R1) | HC22 |
+| MU14 | leere Revisionsseite mit gültigem Cursor als verfügbar behandelt (Review R2) | HA17, HA18 |
+| MU15 | Admin-Diagnose generisch statt über den Feldkatalog (Review R3) | HR02 |
+| MU16 | Versuchsdiagnose nur bei vorhandenen Zielzeilen (Review R3) | HR04, HD23 |
+
+## 8a. Nachbesserungen nach dem Review von PR #117 (Head `1b9f890`)
+
+| Befund | Ursache | Korrektur | Nachweis |
+|---|---|---|---|
+| R1 – Kontextverlust beim Nachladen | `hv_event_row()` gab der Fragment-URL keinen `h_*`-Kontext mit; Links im nachgeladenen Detail führten zur Standardliste | Fragment-URL mit `history_context_params($context)` (feste `h_*`-Parameter, festes Ziel) | HC22, HF08, MU13 |
+| R2 – Entzug zwischen Revisionsseiten | `listZoneRevisions()` liefert mit gültigem Cursor nach Entzug eine leere Seite statt `null` (Core-Vertrag unverändert) | Web-Adapter: leere Folgeseite mit Cursor ⇒ 404 wie nicht vorhanden (Cursor nur bei vorhandenen älteren Revisionen, Revisionen unveränderlich) | HA17, HA18, MU14 |
+| R3 – generische Admin-Diagnose | Iteration über alle skalaren Felder mit Ausschlussliste und Rückfallbezeichnung; Versuchsdiagnose nur mit Zielzeilen | feste Kataloge `HISTORY_DIAG_ATTEMPT`, `…_ZONE_CHANNEL`, `…_CONF_CHANNEL`, `…_CLEANUP`; Rückfallbezeichnung entfernt; Versuchsdiagnose auch ohne Zielzeilen | HR01–HR05, HD23, MU15, MU16 |
+
+Keine Core-Änderung erforderlich. Gegen den unveränderten Stand `1b9f890` schlugen die neuen Fälle erwartungsgemäß fehl
+(HA17, HA18, HC22, HD23, HR01, HR02, HR04 unter RR und RC); HR03 und HR05 bestätigten das bereits korrekte Escaping bzw.
+die rollenbezogene Darstellung.
 
 ## 9. Visuelle Nachweise
 

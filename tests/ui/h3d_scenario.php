@@ -199,6 +199,15 @@ $agent->queue = [];
 $zonePub(2, HistoryContext::forUser($A, 'publish.zone'));
 $out['runs']['unknown'] = $lastRun();
 $p->prepare("UPDATE zone_publish_attempts SET outcome = 'abandoned' WHERE run_id = ?")->execute([$out['runs']['unknown']]);
+// P5b registrierter Zonenversuch ohne Zielzeilen (target_count 0, B4): einziger Server von other.u0.test vorübergehend
+// inaktiv (Testdatenänderung), danach wieder aktiv
+$p->exec('UPDATE servers SET active = 0 WHERE id = 1');
+$before = $lastRun();
+$zonePub(2, HistoryContext::forUser($A, 'publish.zone'));
+$p->exec('UPDATE servers SET active = 1 WHERE id = 1');
+$nt = $lastRun();
+$out['no_targets'] = ['run' => $nt > $before ? $nt : null,
+    'attempts' => $nt > $before ? (int)$p->query("SELECT COUNT(*) FROM zone_publish_attempts WHERE run_id = $nt AND target_count = 0")->fetchColumn() : 0];
 // P6/P7 Läufe ohne registrierten Versuch (R5) über den echten Ledger (J1 und Abschluss vor J2)
 foreach (['r5_u0' => 1, 'r5_other' => 2] as $label => $zone) {
     $pl = new PDO('mysql:unix_socket=/run/mysqld/mysqld.sock;dbname=' . DB . ';charset=utf8mb4', 'root', '', [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);

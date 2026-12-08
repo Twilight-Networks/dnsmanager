@@ -75,7 +75,9 @@ $steps = @(
     @('error-fragment', 'admin', 'pages/history.php?range=30d', 'error', $true),
     @('interaction', 'admin', 'pages/history.php?range=30d', 'interaction', $true),
     @('keyboard', 'admin', 'pages/history.php?range=30d', 'keys', $true),
-    @('range-custom', 'admin', 'pages/history.php?range=custom&from=2026-12-01%2000:00:00&to=2026-12-31%2000:00:00', 'range', $true)
+    @('range-custom', 'admin', 'pages/history.php?range=custom&from=2026-12-01%2000:00:00&to=2026-12-31%2000:00:00', 'range', $true),
+    # Review R1: Kontext über das dynamisch geladene Fragment (Akteursfilter, Folgeseite, Ereignis- und Revisionslink, Rückkehr)
+    @('context-flow', 'admin', 'pages/history.php?range=30d&operation=record.create', 'contextflow', $true)
 )
 
 $measure = @'
@@ -274,6 +276,41 @@ try {
             if ($focus -notmatch '^solid .*true$') { $issues += "Fokus nicht sichtbar ($focus)" }
             if ($afterEnter -notmatch '^true\|1\|true$') { $issues += "Enter öffnet nicht ($afterEnter)" }
             if ($afterEnter2 -ne 'false') { $issues += 'Enter schließt nicht' }
+        } elseif ($action -eq 'contextflow') {
+            # Akteursfilter über das Formular (Referenz der Sitzung), Folgeseite, erste Zeile aufklappen (Fragment per JavaScript),
+            # aus dem Fragment Vollansicht bzw. Revision öffnen, dort „Zurück zur History“: gleiche Seite mit gleichem Kontext
+            Eval-Cdp "(() => { const s = document.querySelector('#hfActor'); const o = Array.from(s.options).find(x => x.text.indexOf('u0admin ') === 0); s.value = o.value; document.querySelector('form.dm-hist-filters').submit(); return true; })()" | Out-Null
+            Start-Sleep -Milliseconds 1500
+            Wait-Load '' | Out-Null
+            $next = Eval-Cdp "(() => { const a = document.querySelector('a[rel=next]'); return a ? a.href : ''; })()"
+            if (-not $next) { $issues += 'kein Weiter-Link' } else { $ready = Go $next }
+            $listUrl = Eval-Cdp 'location.href'
+            $rowsJs = "JSON.stringify(Array.from(document.querySelectorAll('details.dm-hist-row summary')).map(s => s.innerText.replace(/\s+/g, ' ')))"
+            $rowsBefore = Eval-Cdp $rowsJs
+            $ctxJs = "(u) => { const l = new URL('$listUrl').searchParams, t = new URL(u).searchParams; for (const [k, v] of l) { if (t.get('h_' + k) !== v) return false; } return true; }"
+            $backJs = "(() => { const a = Array.from(document.querySelectorAll('a[href]')).find(x => x.getAttribute('href').indexOf('pages/history.php?') === 0); return a ? a.href : ''; })()"
+            $sameJs = "(() => { const a = new URL('$listUrl').searchParams, b = new URL(location.href).searchParams; if ([...a].length !== [...b].length) return false; for (const [k, v] of a) { if (b.get(k) !== v) return false; } return true; })()"
+            $flow = [ordered]@{}
+            foreach ($target in @('full', 'revision')) {
+                $hasRow = Eval-Cdp "(() => { const d = document.querySelector('details.dm-hist-row'); if (!d) return false; d.open = true; return true; })()"
+                if ($hasRow -ne $true) { $issues += "Kontextfluss $target : keine Ereigniszeile (Rückkehr zur Liste fehlgeschlagen)"; $flow[$target] = @($false); break }
+                Wait-Fragments 1
+                $fragOk = Eval-Cdp "(() => { const f = document.querySelector('details.dm-hist-row[open] [data-dm-hist-fragment]'); if (!f) return false; const ls = Array.from(f.querySelectorAll('a[href]')).map(a => a.href); return ls.length > 0 && ls.every($ctxJs); })()"
+                $sel = $(if ($target -eq 'full') { "a.btn-outline-primary" } else { 'a[href*=history_revision]' })
+                $href = Eval-Cdp "(() => { const a = document.querySelector('details.dm-hist-row[open] [data-dm-hist-fragment] $sel'); return a ? a.href : ''; })()"
+                $okTarget = $false; $okBack = $false; $okRows = $false
+                if ($href) {
+                    Go $href | Out-Null
+                    $okTarget = (Eval-Cdp "($ctxJs)(location.href)") -eq $true
+                    $back = Eval-Cdp $backJs
+                    if ($back) { Go $back | Out-Null; $okBack = (Eval-Cdp $sameJs) -eq $true; $okRows = (Eval-Cdp $rowsJs) -eq $rowsBefore }
+                }
+                $flow[$target] = @($fragOk, [bool]$href, $okTarget, $okBack, $okRows)
+                if (@($flow[$target]) -contains $false) { $issues += "Kontextfluss $target : $(@($flow[$target]) -join ',')" }
+            }
+            $check.flow = $flow
+            $check.listUrlHasCursor = $listUrl -match 'cursor=' -and $listUrl -match 'actor=' -and $listUrl -match 'asof='
+            if (-not $check.listUrlHasCursor) { $issues += 'Folgeseite ohne Cursor/Akteur/asof' }
         } elseif ($action -eq 'range') {
             # Zeitraum: benutzerdefinierte Felder nur bei „Benutzerdefiniert“ sichtbar und aktiv
             $c1 = Eval-Cdp "(() => { const f = document.querySelector('[data-dm-hist-custom]'); return f.hidden + '|' + f.disabled; })()"

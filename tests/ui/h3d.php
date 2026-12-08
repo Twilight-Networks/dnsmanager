@@ -5,8 +5,8 @@
  *        isolierte Testkopie der UI-Golden-Basis (php-cgi als www-data, Datenbank dnsmgr_uig_app).
  *
  * Gruppen: A Navigation/Autorisierung, B Referenzen/Sitzungsschlüssel, C Filter/Paginierung, D fachliche Darstellung,
- * E Informationsabfluss, F Progressive Enhancement (HTTP-seitig; Browserprüfungen separat), G statisch,
- * H Performance/Schreibfreiheit. H3D_ONLY=A,B,… beschränkt; H3D_ISO=RC führt die Web-Requests unter READ COMMITTED aus
+ * E Informationsabfluss, F Progressive Enhancement (HTTP-seitig; Browserprüfungen separat), R Darstellung der
+ * Admin-Diagnose (ohne Datenbank), G statisch, H Performance/Schreibfreiheit. H3D_ONLY=A,B,… beschränkt; H3D_ISO=RC führt die Web-Requests unter READ COMMITTED aus
  * (Sitzungsisolation der Testkopie, siehe h3dPrepare()).
  *
  * Testdaten: h3d_scenario.php über die echten Schreibpfade; einmal je Lauf erzeugt und in dnsmgr_uig_h3s gesichert,
@@ -396,6 +396,42 @@ if ($G('A')) {
             && preg_match('#<span class="here" aria-current="page">' . preg_quote($here, '#') . '</span>#', $b) === 1;
     }
     ok($crumbs, 'HA16', 'aktive Navigation und Pfadangabe auf Liste, Revision und Vergleich');
+
+    // HA17 (Review R2): Entzug zwischen paginierten Revisionsabfragen mit einem tatsächlich ausgegebenen Revisionscursor
+    restore();
+    $z = session('zoneadmin');
+    $c1 = get($z, 'pages/history_compare.php?zone=1');
+    $older = nextHref($c1['body']);
+    $before = $older !== null ? get($z, $older) : ['status' => 0, 'body' => ''];
+    $GLOBALS['root']->exec('DELETE FROM `' . DB . '`.user_zones WHERE user_id = 2');
+    $after = $older !== null ? get($z, $older) : ['status' => 0, 'body' => ''];
+    $afterSel = $older !== null ? get($z, $older . '&from=1&to=2') : ['status' => 0, 'body' => ''];
+    $nf = get($z, 'pages/history_compare.php?zone=999');
+    $nfc = get($z, 'pages/history_compare.php?zone=999&rcursor=' . (queryOf((string)$older)['rcursor'] ?? 'x'));
+    $ha17 = ['cursor' => $older !== null && isset(queryOf($older)['rcursor']) && strlen(queryOf($older)['rcursor']) === TOKEN_LEN,
+        'before' => $before['status'] === 200 && str_contains($before['body'], 'dm-hist-revlist'),
+        'after' => $after['status'], 'afterSel' => $afterSel['status'], 'nf' => $nf['status'],
+        'same' => text($after['body']) === text($nf['body']) && text($afterSel['body']) === text($nf['body']),
+        'noData' => !str_contains($after['body'], 'dm-hist-revlist') && !str_contains($after['body'], 'name="from"') && !str_contains($after['body'], 'u0.test')
+            && !preg_match('/Revision \d+/', text($after['body']))];
+    ok($ha17 === ['cursor' => true, 'before' => true, 'after' => 404, 'afterSel' => 404, 'nf' => 404, 'same' => true, 'noData' => true], 'HA17',
+        'Entzug zwischen Revisionsseiten: gültiger Cursor ⇒ 404 wie nicht vorhanden, keine Auswahl, keine Metadaten ' . json_encode($ha17));
+    // HA18 (Review R2): Revisionscursor nach Löschung der Zone (zoneadmin 404; admin behält die Historie gelöschter Zonen)
+    restore();
+    $z = session('zoneadmin');
+    $a = session('admin');
+    $zOlder = nextHref(get($z, 'pages/history_compare.php?zone=1')['body']);
+    $aOlder = nextHref(get($a, 'pages/history_compare.php?zone=1')['body']);
+    get($a, 'pages/zones.php');
+    $del = cgi('POST', 'actions/zone_delete.php', http_build_query(['csrf_token' => csrfFromSession($a), 'id' => '1']), $a);
+    $gone = (int)$GLOBALS['root']->query('SELECT COUNT(*) FROM `' . DB . '`.zones WHERE id = 1')->fetchColumn() === 0;
+    $zAfter = get($z, (string)$zOlder);
+    $aAfter = get($a, (string)$aOlder);
+    $nf = get($z, 'pages/history_compare.php?zone=999');
+    $ha18 = ['deleted' => $gone && $del['status'] === 302, 'zoneadmin' => $zAfter['status'], 'same' => text($zAfter['body']) === text($nf['body']),
+        'noData' => !str_contains($zAfter['body'], 'dm-hist-revlist'), 'admin' => $aAfter['status'], 'adminRows' => substr_count($aAfter['body'], 'pages/history_revision.php?zone=1&amp;rev=') > 0];
+    ok($ha18 === ['deleted' => true, 'zoneadmin' => 404, 'same' => true, 'noData' => true, 'admin' => 200, 'adminRows' => true], 'HA18',
+        'Revisionscursor nach Löschung der Zone: zoneadmin 404 wie nicht vorhanden; admin liest die gelöschte Zone weiter ' . json_encode($ha18));
 }
 
 /* ================================================================ B Referenzen und Sitzungsschlüssel */
@@ -645,6 +681,48 @@ if ($G('C')) {
     ok(get($a, 'pages/history.php?' . $q(['range' => '30d', 'actor' => $bad]))['status'] === 400, 'HC20', 'manipulierte Akteursreferenz: 400');
     $fut = (string)$GLOBALS['root']->query("SELECT DATE_FORMAT(NOW() + INTERVAL 1 DAY, '%Y-%m-%d %H:%i:%s')")->fetchColumn();
     ok(get($a, 'pages/history.php?' . $q(['asof' => $fut]))['status'] === 400, 'HC21', 'asof in der Zukunft: 400');
+
+    // HC22 (Review R1): Kontext über die tatsächlich aus der Ereignisliste erzeugte Fragment-URL – gefilterte Folgeseite
+    // mit Akteursfilter, Fragment, weiterführende Links (Ereignis, Revision, Vergleich, Verknüpfungen) und Rückkehr
+    $adminActor = array_values(array_filter(options($p1['body'], 'actor'), static fn ($o) => str_starts_with($o['label'], 'u0admin ')))[0] ?? null;
+    $l1 = get($a, 'pages/history.php?' . $q(['range' => '30d', 'operation' => 'record.create', 'actor' => $adminActor['value'] ?? 'x']));
+    $nextUrl = (string)nextHref($l1['body']);
+    $l2 = get($a, $nextUrl);
+    $listCtx = queryOf($nextUrl);
+    $rows2 = rows($l2['body']);
+    $ctxOk = static function (string $url) use ($listCtx): bool {
+        $qq = queryOf($url);
+        foreach ($listCtx as $k => $v) {
+            if (($qq['h_' . $k] ?? null) !== $v) { return false; }
+        }
+        return true;
+    };
+    $backOf = static fn (string $html): ?array => ($b = array_values(array_filter(hrefs($html), static fn ($h) => str_starts_with($h, 'pages/history.php?')))) !== [] ? queryOf($b[0]) : null;
+    $hc22 = ['page2' => $l2['status'] === 200 && count($rows2) >= 5 && isset($listCtx['cursor'], $listCtx['asof'], $listCtx['actor'], $listCtx['operation'])];
+    $row = $rowAt($rows2, 'cs', $norm($tsCs($CS['autoptr_a'])));
+    $frag = $row !== null ? get($a, $row['src']) : ['status' => 0, 'body' => ''];
+    $fl = array_values(array_filter(hrefs($frag['body']), static fn ($h) => str_starts_with($h, 'pages/history')));
+    $hc22['fragment'] = $row !== null && $frag['status'] === 200 && str_contains($frag['body'], 'data-dm-hist-fragment');
+    $hc22['fragmentLinksCtx'] = $fl !== [] && array_values(array_filter($fl, static fn ($h) => !$ctxOk($h))) === [];
+    // Das Fragment versiegelt Referenzen neu (zufällige Nonce): „Vollständige Ansicht“ über den Linktext bestimmen
+    $full = preg_match('#<a class="btn btn-sm btn-outline-primary" href="([^"]+)">Vollständige Ansicht</a>#u', $frag['body'], $fm) ? dec($fm[1]) : null;
+    $related = array_values(array_filter($fl, static fn ($h) => str_starts_with($h, 'pages/history_event.php') && $h !== $full));
+    $revL = array_values(array_filter($fl, static fn ($h) => str_starts_with($h, 'pages/history_revision.php')))[0] ?? null;
+    $cmpL = array_values(array_filter($fl, static fn ($h) => str_starts_with($h, 'pages/history_compare.php')))[0] ?? null;
+    $hc22['links'] = [$full !== null, count($related) >= 1, $revL !== null, $cmpL !== null];
+    $back = [];
+    foreach (['event' => $full, 'revision' => $revL, 'compare' => $cmpL, 'related' => $related[0] ?? null] as $k => $u) {
+        $pg = $u !== null ? get($a, $u) : ['status' => 0, 'body' => ''];
+        $bq = $backOf($pg['body']);
+        $further = array_values(array_filter(hrefs($pg['body']), static fn ($h) => preg_match('#^pages/history_(event|revision|compare)\.php#', $h) === 1));
+        $back[$k] = [$pg['status'], $bq == $listCtx, array_values(array_filter($further, static fn ($h) => !$ctxOk($h))) === []];
+    }
+    $hc22['targets'] = $back;
+    $ret = get($a, 'pages/history.php?' . http_build_query($backOf((string)get($a, (string)$revL)['body']) ?? [], '', '&', PHP_QUERY_RFC3986));
+    $hc22['return'] = $ret['status'] === 200 && seq(rows($ret['body'])) === seq($rows2) && str_starts_with((string)(selected($ret['body'], 'actor')['label'] ?? ''), 'u0admin');
+    $expect = ['page2' => true, 'fragment' => true, 'fragmentLinksCtx' => true, 'links' => [true, true, true, true],
+        'targets' => ['event' => [200, true, true], 'revision' => [200, true, true], 'compare' => [200, true, true], 'related' => [200, true, true]], 'return' => true];
+    ok($hc22 === $expect, 'HC22', 'Kontext über die Fragment-URL der Liste (Folgeseite, Akteursfilter, asof, Cursor): Fragmentlinks, Ereignis, Revision, Vergleich, Verknüpfung und Rückkehr auf dieselbe Seite ' . json_encode($hc22));
 }
 
 /* ================================================================ D Fachliche Darstellung */
@@ -766,6 +844,15 @@ if ($G('D')) {
     }
     $missing = get($a, 'pages/history_compare.php?zone=1&from=1&to=99999');
     ok($revNos === range($last, 1) && count($cmpPages) >= 3 && $missing['status'] === 404, 'HD20', "Revisionsauswahl über " . count($cmpPages) . " Seiten vollständig ($last); fehlende Revision 404");
+    // HD23 (Review R3): registrierter Zonenversuch ohne Zielzeilen (target_count 0) – Versuchsdiagnose für admin
+    $ntRun = $S['no_targets']['run'] ?? null;
+    $ntRow = $ntRun !== null ? $rowAt($rowsA, 'run', $norm($tsRun((int)$ntRun))) : null;
+    $ntA = $full($a, $ntRow);
+    $ntZ = $ntRow !== null ? text(implode('', array_map(static fn ($r) => $full($z, $r), array_filter($rowsZ, static fn ($r) => $r['at'] === $ntRow['at'])))) : '';
+    $hd23 = ['attempts' => (int)($S['no_targets']['attempts'] ?? 0), 'row' => $ntRow !== null, 'diag' => str_contains(text($ntA), 'Diagnose (Administrator)'),
+        'noTargets' => str_contains(text($ntA), 'Keine Zielserver registriert.'), 'targetCount' => (bool)preg_match('/Anzahl Ziele\s*0/u', text($ntA)), 'zoneadmin' => !str_contains($ntZ, 'Diagnose')];
+    ok($hd23 === ['attempts' => 1, 'row' => true, 'diag' => true, 'noTargets' => true, 'targetCount' => true, 'zoneadmin' => true], 'HD23',
+        'Zonenversuch ohne Zielzeilen: Admin-Versuchsdiagnose sichtbar, kein Zielserver erfunden, zoneadmin ohne Diagnose ' . json_encode($hd23));
 }
 
 /* ================================================================ E Informationsabfluss */
@@ -875,6 +962,77 @@ if ($G('F')) {
     $steps['compare'] = $revL !== '' && get($a, $revL)['status'] === 200 && formFor(get($a, 'pages/history_compare.php?zone=1')['body'], 'pages/history_compare.php') !== null;
     $steps['long'] = str_contains(text(get($a, 'pages/history_revision.php?zone=1&rev=3')['body']), $S['content']['dkim']);
     ok(!in_array(false, $steps, true), 'HF03', 'ohne JavaScript per HTTP: Filterformular, Weiter, Detail, Vergleich, lange Werte vollständig ' . json_encode($steps));
+}
+
+/* ================================================================ R Darstellung der Admin-Diagnose (Review R3) */
+if ($G('R')) {
+    // Reine Darstellung (ohne Datenbank): history_view.php der Testkopie mit synthetischen Daten im Vertragsformat von
+    // getPublishRun(); Feldkataloge hier unabhängig aus dem öffentlichen Vertrag (PublishHistoryReadService) abgeschrieben
+    if (!defined('BASE_URL')) {
+        define('BASE_URL', '/dnsmanager-ui');
+    }
+    require_once APP . '/web/inc/helpers.php';
+    require_once APP . '/web/inc/web/ui_components.php';
+    require_once APP . '/web/inc/web/history_view.php';
+    $GLOBALS['LANG'] = require APP . '/web/lang/de.php';
+    $GLOBALS['lang'] = 'de';
+    $cat = [
+        'attempt' => ['attemptId', 'zoneDeleted', 'revisionBasis', 'contentHash', 'renderHash', 'fileHash', 'soaSerial', 'targetCount', 'generatedAt', 'finishedAt', 'outcome', 'effectiveOutcome'],
+        'zone' => ['stored', 'effective', 'at', 'httpStatus', 'errorCode', 'errorDetail', 'protocol', 'effect', 'installedSerial', 'installedHash', 'reload', 'fenceDecision', 'fenceCode'],
+        'conf' => ['stored', 'effective', 'at', 'httpStatus', 'errorCode', 'errorDetail', 'confHash', 'protocol', 'effect', 'reload', 'fenceDecision', 'fenceCode',
+            'verifyState', 'verifyReason', 'verifyFileSerial', 'verifyFileHash', 'verifyServedSerial'],
+        'cleanup' => ['serverId', 'status', 'storedStatus', 'registeredAt', 'finishedAt', 'validZoneCount', 'removedConfCount', 'removedZoneFileCount', 'httpStatus',
+            'errorCode', 'errorDetail', 'protocol', 'effect', 'fenceDecision', 'fenceCode', 'servedAbsentCount', 'servedStillCount', 'servedUnknownCount', 'unassignedCount'],
+    ];
+    $tsField = ['at', 'generatedAt', 'finishedAt', 'registeredAt'];
+    $mk = static function (string $block, array $fields, string $prefix) use ($tsField): array {
+        $out = [];
+        foreach ($fields as $i => $f) {
+            $out[$f] = in_array($f, $tsField, true) ? sprintf('2026-11-%02d 10:%02d:%02d.000000', 1 + $i, $i, $i) : ($f === 'zoneDeleted' ? false : "V-$prefix-$f");
+        }
+        return $out;
+    };
+    $sentinel = 'H3D-UNBEKANNT-SENTINEL';
+    $xss = '<script>H3D-DIAG-XSS</script>';
+    $zoneSync = ['errorDetail' => $xss] + $mk('zone', $cat['zone'], 'Z') + ['h3dUnbekannt' => $sentinel];
+    $confSync = $mk('conf', $cat['conf'], 'C') + ['h3dUnbekannt' => $sentinel];
+    $target = ['serverId' => 2, 'serverName' => 'ns2.<b>u0</b>.test', 'serverNameSource' => 'historical', 'state' => 'rejected', 'reason' => 'rejected_by_target',
+        'l2' => 'not_confirmed', 'zoneSync' => $zoneSync, 'confSync' => $confSync, 'h3dUnbekannt' => $sentinel];
+    $attempt = ['zoneId' => 1, 'zoneName' => 'u0.test', 'revisionNo' => 5, 'result' => 'partial', 'targets' => [$target]] + $mk('attempt', $cat['attempt'], 'A')
+        + ['h3dUnbekannt' => $sentinel];
+    $noTarget = ['zoneId' => 2, 'zoneName' => 'other.u0.test', 'revisionNo' => 3, 'result' => 'unknown', 'targets' => []] + $mk('attempt', $cat['attempt'], 'N');
+    $cleanup = ['serverName' => 'ns1.u0.test', 'serverNameSource' => 'historical'] + $mk('cleanup', $cat['cleanup'], 'L') + ['h3dUnbekannt' => $sentinel];
+    $run = ['type' => 'publish_run', 'ref' => str_repeat('A', TOKEN_LEN), 'occurredAt' => '2026-11-30 10:00:00.000000', 'operation' => 'publish.all', 'channel' => 'web',
+        'categories' => ['publish'], 'actor' => ['type' => 'user', 'label' => 'u0admin', 'labelSource' => 'current', 'dyndnsAccountId' => null, 'userId' => 1],
+        'zones' => [], 'counts' => ['published' => 0, 'partial' => 1, 'failed' => 0, 'unknown' => 1], 'runId' => 7, 'correlationId' => 'c0ffee', 'status' => 'finished',
+        'result' => 'partial', 'fullRebuild' => false, 'requestedZoneId' => null, 'cleanup' => [$cleanup], 'attempts' => [$attempt, $noTarget],
+        'historyWatermark' => 9, 'finishedAt' => '2026-11-30 10:00:05.000000', 'storedStatus' => 'finished', 'timeBasis' => HistoryTime::basis(),
+        'h3dUnbekannt' => $sentinel];
+    $html = hv_run_detail($run, [], false);
+    $txt = text($html);
+    $miss = [];
+    foreach (['attempt' => 'A', 'zone' => 'Z', 'conf' => 'C', 'cleanup' => 'L'] as $block => $pfx) {
+        foreach ($cat[$block] as $f) {
+            if (!isset($GLOBALS['LANG']['history_diag_' . $f])) { $miss[] = "label:$f"; }
+            if (in_array($f, $tsField, true) || $f === 'zoneDeleted' || ($block === 'zone' && $f === 'errorDetail')) { continue; }
+            if (!str_contains($txt, "V-$pfx-$f")) { $miss[] = "$block:$f"; }
+        }
+    }
+    $tsSeen = substr_count($html, 'datetime="2026-11-');
+    ok($miss === [] && $tsSeen >= 6 && !str_contains($txt, 'weitere Angabe'), 'HR01', 'Admin-Diagnose: alle Felder der Kataloge Versuch, Zonenkanal, Konfigurationskanal (mit Verifikation) und Cleanup mit eigener Bezeichnung ' . json_encode([$miss, $tsSeen]));
+    ok(!str_contains($html, $sentinel) && !str_contains($html, 'h3dUnbekannt'), 'HR02', 'unbekanntes zusätzliches Feld (Sentinel) in Lauf, Versuch, Ziel, Kanälen und Cleanup wird nicht dargestellt');
+    ok(!str_contains($html, $xss) && str_contains($html, '&lt;script&gt;H3D-DIAG-XSS&lt;/script&gt;') && !str_contains($html, '<b>u0</b>'), 'HR03', 'Diagnosewerte und Servernamen escapt');
+    $ntHtml = substr($html, (int)strpos($html, 'other.u0.test'));
+    ok(str_contains($ntHtml, 'Keine Zielserver registriert.') && str_contains($ntHtml, 'Diagnose (Administrator)') && str_contains($ntHtml, 'V-N-attemptId')
+        && str_contains($ntHtml, 'V-N-soaSerial'), 'HR04', 'Zonenversuch ohne Zielzeilen: versuchsbezogene Admin-Diagnose wird angezeigt');
+    $zRun = ['type' => 'publish_run', 'ref' => $run['ref'], 'occurredAt' => $run['occurredAt'], 'operation' => 'publish.zone', 'channel' => 'web', 'categories' => ['publish'],
+        'actor' => ['type' => 'user', 'label' => 'u0admin', 'labelSource' => 'current', 'dyndnsAccountId' => null], 'zones' => [], 'counts' => $run['counts'],
+        'attempts' => [['zoneId' => 1, 'zoneName' => 'u0.test', 'revisionNo' => 5, 'result' => 'partial', 'targets' => [['serverId' => 2, 'serverName' => 'ns2.u0.test',
+            'serverNameSource' => 'historical', 'state' => 'rejected', 'reason' => 'rejected_by_target']]],
+            ['zoneId' => 1, 'zoneName' => 'u0.test', 'revisionNo' => 6, 'result' => 'unknown', 'targets' => []]], 'timeBasis' => HistoryTime::basis()];
+    $zHtml = hv_run_detail($zRun, [], false);
+    ok(!str_contains($zHtml, 'Diagnose') && !str_contains($zHtml, 'Versuchs-ID') && !str_contains($zHtml, 'Nachweis der Übernahme') && str_contains(text($zHtml), 'vom Zielserver abgelehnt'),
+        'HR05', 'zoneadmin-Lauf (ohne Admin-Felder): keine Diagnosebereiche, nur öffentlicher Zustand und Grund');
 }
 
 /* ================================================================ G Statisch */

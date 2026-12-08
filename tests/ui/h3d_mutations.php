@@ -1,7 +1,7 @@
 <?php
 /**
  * Datei: tests/ui/h3d_mutations.php
- * Zweck: Mutationsproben MU01–MU12 der History-Oberfläche H3d (docs/ui/H3D.md, Gruppe I). Jede Probe verändert genau eine
+ * Zweck: Mutationsproben MU01–MU16 der History-Oberfläche H3d (docs/ui/H3D.md, Gruppe I). Jede Probe verändert genau eine
  *        Stelle der Testkopie (/tmp/dnsmgr-uig/app), führt die betroffenen Gruppen von h3d.php aus und verlangt, dass
  *        mindestens einer der erwarteten Testfälle fehlschlägt. Danach wird die Datei byte-gleich wiederhergestellt.
  *        Voraussetzung: vorheriger grüner Lauf von h3d.php (Sicherung dnsmgr_uig_h3s vorhanden).
@@ -38,6 +38,16 @@ $M = [
         'erfolgreicher Publish als Synchronisationsnachweis bezeichnet'],
     ['MU12', 'web/pages/history.php', 'if ($selectedActor !== null && !$actorFound) {', 'if (false) {', 'C', ['HC19'],
         'Akteursfilter ohne passende Option still entfernt'],
+    // Review PR #117 (R1–R3)
+    ['MU13', 'web/inc/web/history_view.php', "['type' => \$type, 'ref' => \$ref, 'fragment' => '1'] + history_context_params(\$context));",
+        "['type' => \$type, 'ref' => \$ref, 'fragment' => '1']);", 'C', ['HC22'], 'Fragment-URL ohne Listenkontext (R1)'],
+    ['MU14', 'web/pages/history_compare.php', "(\$list === null || (\$rcursor !== null && \$list['items'] === []))", "\$list === null", 'A',
+        ['HA17', 'HA18'], 'leere Revisionsseite mit gültigem Cursor nach Entzug als verfügbar behandelt (R2)'],
+    ['MU15', 'web/inc/web/history_view.php', "    foreach (\$catalog as \$k) {\n        \$v = \$fields[\$k] ?? null;",
+        "    foreach (array_keys(\$fields) as \$k) {\n        \$v = \$fields[\$k] ?? null;", 'R', ['HR02'], 'Admin-Diagnose generisch statt über den Feldkatalog (R3)'],
+    ['MU16', 'web/inc/web/history_view.php', "        if (\$isAdmin && !\$compact) {\n            \$html .= hv_admin_attempt_diagnostics(\$a);",
+        "        if (\$isAdmin && !\$compact && (\$a['targets'] ?? []) !== []) {\n            \$html .= hv_admin_attempt_diagnostics(\$a);", 'R,D',
+        ['HR04', 'HD23'], 'Versuchsdiagnose nur bei vorhandenen Zielzeilen (R3)'],
 ];
 
 $only = array_filter(explode(',', (string)getenv('MU_ONLY')));

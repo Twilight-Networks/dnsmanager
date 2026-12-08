@@ -23,6 +23,23 @@ const HISTORY_COMPACT_PAIRS = 25;
 /** Höchstzahl angezeigter Zonen in der Ereigniszeile */
 const HISTORY_ROW_ZONES = 3;
 
+/**
+ * Review R3: feste Feldkataloge der Admin-Diagnose nach dem öffentlichen Vertrag von getPublishRun() (H3c1). Nur diese
+ * Felder werden dargestellt (in dieser Reihenfolge); weitere Felder der gelieferten Daten erscheinen nie automatisch.
+ */
+const HISTORY_DIAG_ATTEMPT = ['attemptId', 'zoneDeleted', 'revisionBasis', 'contentHash', 'renderHash', 'fileHash', 'soaSerial', 'targetCount',
+    'generatedAt', 'finishedAt', 'outcome', 'effectiveOutcome'];
+const HISTORY_DIAG_ZONE_CHANNEL = ['stored', 'effective', 'at', 'httpStatus', 'errorCode', 'errorDetail', 'protocol', 'effect', 'installedSerial',
+    'installedHash', 'reload', 'fenceDecision', 'fenceCode'];
+const HISTORY_DIAG_CONF_CHANNEL = ['stored', 'effective', 'at', 'httpStatus', 'errorCode', 'errorDetail', 'confHash', 'protocol', 'effect', 'reload',
+    'fenceDecision', 'fenceCode', 'verifyState', 'verifyReason', 'verifyFileSerial', 'verifyFileHash', 'verifyServedSerial'];
+const HISTORY_DIAG_CLEANUP = ['serverId', 'status', 'storedStatus', 'registeredAt', 'finishedAt', 'validZoneCount', 'removedConfCount',
+    'removedZoneFileCount', 'httpStatus', 'errorCode', 'errorDetail', 'protocol', 'effect', 'fenceDecision', 'fenceCode', 'servedAbsentCount',
+    'servedStillCount', 'servedUnknownCount', 'unassignedCount'];
+/** Zeitpunktfelder der Kataloge (Anzeige als Wanduhrzeit, E185) und Wahrheitswerte */
+const HISTORY_DIAG_TIME_FIELDS = ['at', 'generatedAt', 'finishedAt', 'registeredAt'];
+const HISTORY_DIAG_BOOL_FIELDS = ['zoneDeleted'];
+
 /** Sprachtext */
 function hv_t(string $key): string
 {
@@ -265,7 +282,9 @@ function hv_event_row(array $item, array $context): string
     $type = $isRun ? 'run' : 'cs';
     $ref = (string)$item['ref'];
     $detailUrl = history_url('event', ['type' => $type, 'ref' => $ref] + history_context_params($context));
-    $fragmentUrl = history_url('event', ['type' => $type, 'ref' => $ref, 'fragment' => '1']);
+    // Review R1: auch das nachgeladene Fragment erhält den Listenkontext (h_*), damit seine weiterführenden Links zur
+    // selben gefilterten Seite zurückführen
+    $fragmentUrl = history_url('event', ['type' => $type, 'ref' => $ref, 'fragment' => '1'] + history_context_params($context));
     $summary = $isRun ? hv_run_summary($item) : hv_change_set_summary($item);
     $zones = $item['zones'] ?? [];
 
@@ -661,9 +680,10 @@ function hv_run_detail(array $run, array $context, bool $compact): string
                     . ($isAdmin ? '<td>' . ui_e(hv_label('l2', $t['l2'] ?? '')) . '</td>' : '') . '</tr>';
             }
             $html .= '</tbody></table></div>';
-            if ($isAdmin && !$compact) {
-                $html .= hv_admin_attempt_diagnostics($a);
-            }
+        }
+        // Review R3: Versuchsdiagnose auch für einen registrierten Versuch ohne Zielzeilen (target_count 0)
+        if ($isAdmin && !$compact) {
+            $html .= hv_admin_attempt_diagnostics($a);
         }
         $html .= '</section>';
     }
@@ -671,7 +691,7 @@ function hv_run_detail(array $run, array $context, bool $compact): string
     if ($isAdmin && !$compact && isset($run['cleanup']) && $run['cleanup'] !== []) {
         $html .= '<section class="dm-hist-sec"><h3 class="dm-hist-h3">' . ui_e(hv_t('history_cleanup')) . '</h3>';
         foreach ($run['cleanup'] as $c) {
-            $html .= hv_admin_diag_block(hv_tf('history_cleanup_server', (string)$c['serverName']), $c, ['serverName', 'serverNameSource']);
+            $html .= hv_admin_diag_block(hv_tf('history_cleanup_server', (string)$c['serverName']), $c, HISTORY_DIAG_CLEANUP);
         }
         $html .= '</section>';
     }
@@ -692,11 +712,11 @@ function hv_run_detail(array $run, array $context, bool $compact): string
 function hv_admin_attempt_diagnostics(array $a): string
 {
     $html = '<details class="dm-hist-diag"><summary>' . ui_e(hv_t('history_admin_diagnostics')) . '</summary><div class="dm-hist-diag-body">';
-    $html .= hv_admin_diag_block(hv_t('history_attempt'), $a, ['zoneId', 'zoneName', 'revisionNo', 'result', 'targets', 'zoneDeleted']);
-    foreach ($a['targets'] as $t) {
-        foreach (['zoneSync' => 'history_channel_zone', 'confSync' => 'history_channel_conf'] as $k => $label) {
+    $html .= hv_admin_diag_block(hv_t('history_attempt'), $a, HISTORY_DIAG_ATTEMPT);
+    foreach ($a['targets'] ?? [] as $t) {
+        foreach (['zoneSync' => ['history_channel_zone', HISTORY_DIAG_ZONE_CHANNEL], 'confSync' => ['history_channel_conf', HISTORY_DIAG_CONF_CHANNEL]] as $k => [$label, $catalog]) {
             if (isset($t[$k]) && is_array($t[$k])) {
-                $html .= hv_admin_diag_block(hv_tf($label, (string)$t['serverName']), $t[$k], []);
+                $html .= hv_admin_diag_block(hv_tf($label, (string)$t['serverName']), $t[$k], $catalog);
             }
         }
     }
@@ -705,30 +725,29 @@ function hv_admin_attempt_diagnostics(array $a): string
 }
 
 /**
- * Admin-Diagnosefelder als Beschreibungsliste. Feldnamen lokalisiert (Schlüssel history_diag_<feld>), Werte als
- * Code (ausdrücklich freigegebene Diagnosedaten, H3c1), Zeitpunkte als Wanduhrzeit.
+ * Admin-Diagnosefelder als Beschreibungsliste – ausschließlich die Felder des übergebenen Katalogs (Review R3), in
+ * dessen Reihenfolge, mit festen Bezeichnungen (history_diag_<feld>). Weitere Felder von $fields werden nie
+ * ausgegeben. Werte als Code (ausdrücklich freigegebene Diagnosedaten, H3c1), Zeitpunktfelder als Wanduhrzeit,
+ * Wahrheitswerte als Ja/Nein; fehlende Werte als „–“.
  *
  * @param array<string, mixed> $fields
- * @param list<string>         $skip
+ * @param list<string>         $catalog
  */
-function hv_admin_diag_block(string $title, array $fields, array $skip): string
+function hv_admin_diag_block(string $title, array $fields, array $catalog): string
 {
     $html = '<div class="dm-hist-diag-block"><h4 class="dm-hist-h">' . ui_e($title) . '</h4><dl class="dm-hist-fields">';
-    foreach ($fields as $k => $v) {
-        if (in_array($k, $skip, true) || is_array($v)) {
-            continue;
-        }
-        $label = isset($GLOBALS['LANG']['history_diag_' . $k]) ? hv_t('history_diag_' . $k) : hv_t('history_diag_other');
-        if ($v === null) {
+    foreach ($catalog as $k) {
+        $v = $fields[$k] ?? null;
+        if ($v === null || is_array($v)) {
             $val = '<span class="dm-muted">–</span>';
-        } elseif (is_bool($v)) {
-            $val = ui_e($v ? hv_t('yes') : hv_t('no'));
-        } elseif (is_string($v) && preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/', $v) === 1) {
+        } elseif (in_array($k, HISTORY_DIAG_BOOL_FIELDS, true)) {
+            $val = ui_e($v === true ? hv_t('yes') : hv_t('no'));
+        } elseif (in_array($k, HISTORY_DIAG_TIME_FIELDS, true) && is_string($v)) {
             $val = hv_time($v);
         } else {
-            $val = '<code class="dm-hist-code">' . ui_e((string)$v) . '</code>';
+            $val = '<code class="dm-hist-code">' . ui_e(is_scalar($v) ? (string)$v : '') . '</code>';
         }
-        $html .= '<dt>' . ui_e($label) . '</dt><dd>' . $val . '</dd>';
+        $html .= '<dt>' . ui_e(hv_t('history_diag_' . $k)) . '</dt><dd>' . $val . '</dd>';
     }
 
     return $html . '</dl></div>';

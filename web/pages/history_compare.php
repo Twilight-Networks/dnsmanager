@@ -10,6 +10,10 @@
  *   aller Revisionen, keine Begrenzung auf die ersten Seiten.
  * - Zone nicht sichtbar (fremd, für zoneadmins gelöscht, nicht vorhanden), Revision fehlt oder ungültige Nummern:
  *   einheitlich 404. Ungültiger Revisionslisten-Cursor: 400 mit Hinweis (eigener Cursorvertrag).
+ * - Review R2: listZoneRevisions() liefert mit einem gültigen Cursor nach Entzug der Berechtigung (bzw. nach Löschung
+ *   der Zone für zoneadmins) eine leere Seite statt null. Ein Cursor wird nur ausgegeben, wenn ältere Revisionen
+ *   existieren, und Revisionen sind unveränderlich; eine leere Folgeseite bedeutet daher „nicht verfügbar“ und wird
+ *   wie null behandelt (404, keine Auswahl, keine Metadaten).
  */
 
 define('IN_APP', true);
@@ -41,7 +45,7 @@ try {
         } catch (InvalidArgumentException) {
             $state = 'invalid_cursor';
         }
-        if ($state === 'ok' && $list === null) {
+        if ($state === 'ok' && ($list === null || ($rcursor !== null && $list['items'] === []))) {
             $state = 'not_found';
         }
         if ($state === 'ok' && $from !== null && $to !== null) {
