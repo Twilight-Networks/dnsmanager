@@ -112,6 +112,22 @@ UI-Modernisierung ändert keine Zeile dieser Matrix ohne freigegebene, mit Fall-
 
 ⚠ = PHP-Meldung im Log oder in der Antwort (siehe Ergebnisdatei, Feld `problems`).
 
+### Nachtrag H3d: History-Seiten (GET)
+
+Neu mit H3d (`docs/ui/H3D.md`); auf allen Seiten im Layout erscheint für admin und zoneadmin zusätzlich der Link
+`pages/history.php` (Golden-Ausnahme `tests/ui/baseline/exceptions-h3d.json`, enger Nachweis `tests/ui/contract_diff.php`).
+
+| Seite | anonym | admin | zoneadmin |
+|---|---|---|---|
+| `pages/history.php` | 302 → Login | 200 (alle Zonen inkl. gelöschter, Server-Filter) | 200 (nur zugewiesene, nicht gelöschte Zonen; kein Server-Filter) |
+| `pages/history.php` mit ungültigem Filter/Cursor | 302 → Login | 400 | 400 |
+| `pages/history_event.php?type=cs\|run&ref=…[&fragment=1]` | 302 → Login | 200 bzw. 404 (nicht vorhanden, nicht berechtigt, ungültig) | 200 bzw. 404 (ebenso) |
+| `pages/history_revision.php?zone=…&rev=…` | 302 → Login | 200 bzw. 404 | 200 nur für berechtigte, nicht gelöschte Zonen, sonst 404 |
+| `pages/history_compare.php?zone=…[&from&to]` | 302 → Login | 200 bzw. 404 | 200 nur für berechtigte, nicht gelöschte Zonen, sonst 404 |
+
+Andere Rollen sind durch Schema (`users.role`) und Session-Revalidierung ausgeschlossen; die Seiten prüfen zusätzlich
+`requireRole(['admin', 'zoneadmin'])`.
+
 ## Befunde mit Rollenbezug
 
 | ID | Befund | Wirkung | Paket |

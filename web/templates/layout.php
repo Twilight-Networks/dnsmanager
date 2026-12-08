@@ -93,6 +93,9 @@ if (isset($_SESSION['user_id']) && $_SESSION['role'] === 'admin') {
 // Navigation: Gruppen nach Fachbereich. Sichtbarkeit nach Rolle ist reine Darstellung; die Autorisierung bleibt bei
 // requireRole()/ZoneAccess und den Core-Services (UI-Leitfaden, Abschnitt 7).
 $isAdmin = ($_SESSION['role'] ?? null) === 'admin';
+// H3d: History für admin und zoneadmin (revalidierte Session); den Zugriff prüfen die History-Seiten selbst (requireRole)
+$showHistory = in_array($_SESSION['role'] ?? null, ['admin', 'zoneadmin'], true);
+$historyActive = in_array(basename($_SERVER['PHP_SELF'] ?? ''), ['history.php', 'history_event.php', 'history_revision.php', 'history_compare.php'], true);
 $changedZones = (int)($publishStatus['changedZones'] ?? 0);
 ?>
 <!-- Seitenleiste: ab lg fest, darunter Offcanvas (mit JS) bzw. Block (ohne JS) -->
@@ -117,6 +120,11 @@ $changedZones = (int)($publishStatus['changedZones'] ?? 0);
             <a href="pages/zones.php" class="<?= isActive('zones.php') ?><?= isActive('records.php') !== '' ? ' active' : '' ?>"><?= ui_icon('globe2') ?><span><?= $LANG['zones'] ?></span><?php if ($changedZones > 0): ?><span class="app-nav-count" title="<?= htmlspecialchars(sprintf($LANG['publish_pending_zones'], $changedZones)) ?>"><?= $changedZones ?></span><?php endif; ?></a>
             <?php if ($isAdmin): ?>
                 <a href="pages/dyndns.php" class="<?= isActive('dyndns.php') ?>"><?= ui_icon('router') ?><span><?= $LANG['menu_dyndns'] ?></span></a>
+            <?php endif; ?>
+            <?php if ($showHistory): ?>
+                <a href="pages/history.php" class="<?= $historyActive ? 'active' : '' ?>"><?= ui_icon('list') ?><span><?= htmlspecialchars($LANG['menu_history']) ?></span></a>
+            <?php endif; ?>
+            <?php if ($isAdmin): ?>
 
                 <div class="app-nav-label"><?= htmlspecialchars($LANG['nav_group_infrastructure']) ?></div>
                 <a href="pages/servers.php" class="<?= isActive('servers.php') ?>"><?= ui_icon('hdd-network') ?><span><?= $LANG['menu_servers'] ?></span></a>
@@ -180,7 +188,9 @@ $changedZones = (int)($publishStatus['changedZones'] ?? 0);
 // Kopfleiste des Arbeitsbereichs (ab lg): Pfadangabe nach aktueller Seite. Keine neuen Linkziele. Eine Statusanzeige
 // folgt erst mit dem Dashboard (U5), damit sie dieselbe Quelle wie die Systemstatus-Seite nutzt.
 $pageKeys = ['dashboard.php' => 'menu_dashboard', 'zones.php' => 'zones', 'records.php' => 'records', 'servers.php' => 'menu_servers',
-    'dyndns.php' => 'menu_dyndns', 'users.php' => 'users', 'system_health.php' => 'system_status', 'update.php' => 'menu_check_updates'];
+    'dyndns.php' => 'menu_dyndns', 'users.php' => 'users', 'system_health.php' => 'system_status', 'update.php' => 'menu_check_updates',
+    'history.php' => 'menu_history', 'history_event.php' => 'history_event_title', 'history_revision.php' => 'history_revision_title',
+    'history_compare.php' => 'history_compare_title'];
 $currentPage = basename($_SERVER['PHP_SELF'] ?? '');
 ?>
 <div class="app-main">
@@ -189,6 +199,9 @@ $currentPage = basename($_SERVER['PHP_SELF'] ?? '');
         <span>DNS Manager</span>
         <?php if ($currentPage === 'records.php'): ?>
             <span class="sep" aria-hidden="true">/</span><a href="pages/zones.php"><?= $LANG['zones'] ?></a>
+        <?php endif; ?>
+        <?php if ($historyActive && $currentPage !== 'history.php'): ?>
+            <span class="sep" aria-hidden="true">/</span><a href="pages/history.php"><?= htmlspecialchars($LANG['menu_history']) ?></a>
         <?php endif; ?>
         <?php if (isset($pageKeys[$currentPage])): ?>
             <span class="sep" aria-hidden="true">/</span><span class="here" aria-current="page"><?= htmlspecialchars($LANG[$pageKeys[$currentPage]]) ?></span>

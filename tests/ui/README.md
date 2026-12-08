@@ -184,6 +184,26 @@ generierten Konfiguration der Testkopie** unter `/tmp/dnsmgr-uig`; die installie
   Treffertest aller Bedienelemente und der clientseitig geöffneten Bestätigungen (ohne Klick), CSP-Verstöße.
   `-NoJs` nutzt die Ports 1861x, `-ColorScheme dark`, `-Shots all|name,…` mit `-OutDir` speichert Aufnahmen.
 
+## H3d – globale History-Oberfläche
+
+Einzelheiten und Testfallmatrix: [`docs/ui/H3D.md`](../../docs/ui/H3D.md).
+
+- **`run.sh h3d <SHA>`** (mit `UIG_FENCE_DOMAIN`; optional `H3D_BASE=<Basis-SHA>` für den Umfangsnachweis HG04,
+  `UIG_H3D_MUTATIONS=1` für die Mutationsproben): `h3d.php` unter RR und RC (Sitzungsisolation der Testkopie über eine
+  nur dort wirksame Anpassung von `AppBootstrap::createPdo()`); Testdaten über die echten Schreibpfade
+  (`h3d_scenario.php`, Ersatz-Agent ohne Netzwerk), gesichert in `dnsmgr_uig_h3s` und je Gruppe wiederhergestellt.
+  `H3D_ONLY=A,B,…` beschränkt. Zählung der Anweisungen je Request (HH01–HH03) mit `h3d_count.php` (nur per
+  `auto_prepend_file` in einzelnen Mess-Requests der Testkopie).
+- **`h3d_mutations.php`**: MU01–MU16 verändern je eine Stelle der Testkopie, erwarten einen fehlschlagenden Fall und
+  stellen die Datei byte-gleich wieder her.
+- **Screenshots und Browserprüfung:** `UIG_H3D_DATA=1 run.sh serve <SHA>` (Testkopie mit History-Testdaten), danach
+  `powershell -File tests/ui/h3d_browser.ps1 -SshTarget root@192.168.53.122 -KeyFile … -Result … -Width 1440|768|375
+  [-ColorScheme dark] [-NoJs] [-OutDir docs/ui/screenshots/h3d -Shots all]` (CDP: Aufklappen, Nachladen, Fehlerzustand,
+  Tastatur, Zeitraumfelder, Layout, CSP-Verstöße).
+- **Golden:** `run.sh compare <SHA> <basis.json> baseline/exceptions-h3d.json` (nur Feld `contract` der Seiten im Layout
+  für admin und zoneadmin) und `php contract_diff.php <basis.json> <ergebnis.json>`: Formulare unverändert, nur das
+  Linkziel `pages/history.php` hinzugekommen, nichts entfernt.
+
 ## Rollenmatrix
 
 ```bash

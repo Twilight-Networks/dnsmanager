@@ -23,8 +23,9 @@ Stand: 07.12.2026 · Architektur AP1/H1 (Basis `6e8133c`) · umgesetzt bis Meile
   und mit **AS7** dokumentiert (Abschnitt 5m); damit ist der Meilenstein AS abgeschlossen. Aus H3 ist **H3b**
   umgesetzt (Abschnitt 5n: History Read Services ohne Oberfläche) und **H3c1** (Abschnitt 5o: Faktenleser und Publish
   History ohne Oberfläche und ohne Zustandsableitung). **H3c2** ist umgesetzt (Abschnitt 5p: Synchronisationsevaluator,
-  rollenbezogene Projektion und gebündelte Übersicht ohne Oberfläche). Alle übrigen hier beschriebenen Klassen und Abläufe
-  (H3d–H3f, H4, H4b, H5 und R) existieren im Code noch nicht.
+  rollenbezogene Projektion und gebündelte Übersicht ohne Oberfläche). **H3d** (globale History-Oberfläche, Web-Adapter
+  und Seiten ohne Core-Änderung, Abschnitt 5n „H3d“ und [`docs/ui/H3D.md`](ui/H3D.md)) ist umgesetzt und zur Prüfung
+  vorgelegt. Alle übrigen hier beschriebenen Klassen und Abläufe (H3e, H3f, H4, H4b, H5 und R) existieren im Code noch nicht.
 - Freigabe: AP1/H1 am 18.11.2026 durch Thomas – Variante C (Hybridmodell aus Audit-Historie, unveränderlichen
   Zonenrevisionen mit Snapshots und separatem Publish-Journal) einschließlich der im H1-Review vereinbarten Korrekturen
   (Abschnitte 8–13) und der Entscheidungen E8, E10 und E17. Zu E15/E16 ist nur die Anforderung festgelegt, 32-Bit-Serials
@@ -1876,6 +1877,19 @@ Ausgabeschlüssel, G Keyset, D Snapshot und Diff, C Lesekonsistenz mit determini
 `h3b_static_test.php` (ST01–ST08) und `h3b_mutation_test.sh` (MH01–MH23; MH18–MH23 aus dem Review von PR #114);
 Einzelheiten `tests/history/README.md`.
 
+**H3d (umgesetzt, zur Prüfung, 07.12.2026):** Globale History-Oberfläche als reines UI- und Web-Adapter-Paket
+(Einzelheiten, Verträge, Testfallmatrix und Nachweise: [`docs/ui/H3D.md`](ui/H3D.md)). Menüpunkt „History“ (admin,
+zoneadmin), Seiten `pages/history.php` (Ereignisliste mit Filtern, Keyset-Paginierung, manueller Aktualisierung),
+`history_event.php` (Änderungsmenge bzw. Publish-Lauf, auch als Fragment für aufklappbare Zeilen), `history_revision.php`
+(Snapshot, Diff, Veröffentlichungen) und `history_compare.php` (beliebiger Revisionsvergleich über `listZoneRevisions`).
+Komposition: `PublishHistoryReadService` (Quelle Rang 1 und `PublicationHistorySource`), `ZoneHistoryReadService`
+(Quelle Rang 0) und `HistoryEventReadService` auf einer Verbindung (`web/inc/web/history_adapter.php`). E186 im Web:
+Schlüssel je Anmeldung mit `HistoryRefSealer::generateKey()`, nur in der PHP-Session, gebunden an Benutzer-ID, Rolle,
+Sitzungsgeneration und Anmeldezeitpunkt; `login_user()` verwirft ihn bei jeder Anmeldung; ungültiger Eintrag oder
+fehlende Kryptografie ⇒ 503 (fail-closed). E185 unverändert (Anzeige der gespeicherten Wanduhrzeit, gekennzeichnet).
+D3 unverändert („veröffentlicht (operativ)“, Hinweis „Veröffentlicht heißt nicht synchron“). Kein nachgewiesener
+Stand P, keine Sync-Übersicht (H3e). Keine Änderung an Core, Schema, Agent oder Schreibpfaden.
+
 **H3c:** Synchronisationsmodell, bestätigte Grundlagen (A1/A6/A7, KR, D1–D3, B1–B4) und der umgesetzte Teil H3c1
 (Faktenleser und Publish History) stehen in Abschnitt 5o. Die Prüfauflage aus H3a (L3-Präzisierung) ist dort mit
 Abschnitt „Sicherheitsannahmen“ erledigt; R4 ist mit `SerialReferenceStore::syncRowsForZone()` aufgelöst. E85 bleibt
@@ -2797,7 +2811,7 @@ Schnittstellenerweiterungen (additiv, bestehende Ergebnisfelder unverändert):
 | **H2c** | `audit_events` für Operationen ohne DNS-Wirkung – **umgesetzt** (Abschnitt 5c, Migration 004, Tests `tests/history`) | keine Geheimnisse (Suchtest); atomar mit Fachänderung; RR und RC; Web-Golden identisch |
 | **H2d** | Publish-Journal J1–J8, Hashes, strukturierte Zielergebnisse, `unknown` bei Reaktivierung – **umgesetzt** (Abschnitt 5d, Migration 005, Tests `tests/history`) | Fehlerinjektion (Registrierung, Ergebniseintrag, Prozessende); vollständige Publish-Regression auf ns1/ns2 (ok, partial, Abbruch, Cleanup-Fehler, Full Rebuild); `changed`/`bind_dirty` unverändert |
 | **AS** | Fencing F1–F5, I-A1–I-A5, L3 nach E17, Serial-Wahl (E15/E16); Arbeitspakete AS0 (Vorprüfung, geprüft), AS1 (Agent-Fencing, umgesetzt, Abschnitt 5e), AS2 (Serial-Regel, L3), AS3 (Migration 006, umgesetzt, Abschnitt 5h), AS4 (AS4a Migration 007, umgesetzt, Abschnitt 5i; AS4b Core-Integration, umgesetzt, Abschnitt 5j), AS5 (Serial-Strategie, umgesetzt, Abschnitt 5k), AS6 (Einführung, abgenommen 04.12.2026, Abschnitt 5m), AS7 (Doku, Abschnitt 5m) – **abgeschlossen** mit der Abnahme von AS7 | Lock-Verlust mit zwei Verbindungen; veraltete Konfiguration/Cleanup; Neuanlage gleichen Namens; Agent-Neustart; Absturzsicherheit von H (F4) und fail-closed bei Persistenzfehlern (Fehlerinjektion je Datei- und Verzeichnisoperation); gestufte Einführung |
-| **H3** | Historienoberfläche: Core-Read-Services (`ZoneHistoryReadService`, `ZoneSyncReadService`) **und** Weboberfläche mit Historienliste, Filtern, Detailansichten, Vorher-/Nachher-Vergleich, Berechtigungen und Paginierung. Arbeitspakete: H3a Konzeption (abgeschlossen), **H3b History Read Services (umgesetzt, Abschnitt 5n)**, **H3c1 Faktenleser und Publish History (umgesetzt, Abschnitt 5o)**, H3c2 fachliche Zustandsableitung (nicht freigegeben), H3d globale History-Oberfläche, H3e zonenbezogene Integration, H3f Abschlussabnahme | Berechtigung in derselben Anweisung, E10, Pagination, keine Geheimnisse; Oberfläche nach `docs/UI_GUIDELINES.md` und `docs/UI_ROLE_MATRIX.md`, Web-Golden für bestehende Seiten unverändert |
+| **H3** | Historienoberfläche: Core-Read-Services (`ZoneHistoryReadService`, `ZoneSyncReadService`) **und** Weboberfläche mit Historienliste, Filtern, Detailansichten, Vorher-/Nachher-Vergleich, Berechtigungen und Paginierung. Arbeitspakete: H3a Konzeption (abgeschlossen), **H3b History Read Services (umgesetzt, Abschnitt 5n)**, **H3c1 Faktenleser und Publish History (umgesetzt, Abschnitt 5o)**, **H3c2 fachliche Zustandsableitung (umgesetzt, Abschnitt 5p)**, **H3d globale History-Oberfläche (umgesetzt, zur Prüfung, Abschnitt 5n, `docs/ui/H3D.md`)**, H3e zonenbezogene Integration, H3f Abschlussabnahme | Berechtigung in derselben Anweisung, E10, Pagination, keine Geheimnisse; Oberfläche nach `docs/UI_GUIDELINES.md` und `docs/UI_ROLE_MATRIX.md`, Web-Golden für bestehende Seiten unverändert |
 | **H4** | `ZoneDiscardService` unter Verwendung der lesenden Zustandsableitung aus H3c mit autoritativer Prüfung unter den vorgesehenen Sperren (E85 unverändert; eine Verschärfung braucht eine eigene Freigabe) | alle Sperrgründe; Race-Tests (Lock-Wait, Gegenprobe, Mutationsprobe); Discard nur aus `pending_clean` |
 | **H4b** | Gruppen-Discard | Abhängigkeitshülle, Vorschau, Berechtigung für alle Zonen |
 | **H5** | `ZoneRestoreService`, Wiederherstellen und neu verteilen | Serial monoton; DynDNS-/Systemrecords geschützt; Revalidierung; Rollback |
@@ -2807,7 +2821,7 @@ Schnittstellenerweiterungen (additiv, bestehende Ergebnisfelder unverändert):
 Reihenfolge: H2a → H2b → H2c (parallel zu H2b möglich) → H2d → AS → H3 → H4 → H4b → H5 → R.
 
 Stand 07.12.2026: H2a–H2d und AS sind abgeschlossen; aus H3 sind H3a (Konzeption) abgeschlossen sowie H3b, H3c1 und
-H3c2 umgesetzt. Verbleibende Roadmap unverändert: H3 (H3d–H3f nach gesonderter Freigabe),
+H3c2 umgesetzt; H3d ist umgesetzt und zur Prüfung vorgelegt. Verbleibende Roadmap unverändert: H3 (H3e–H3f nach gesonderter Freigabe),
 H4 (Discard), H4b (Gruppen-Discard), H5 (Restore), R (Retention). Hinweis ohne Roadmap-Erweiterung: Die Weboberfläche
 bietet keinen Einzelzonen-Publish (Abschnitt 5m).
 
@@ -3024,6 +3038,8 @@ Generators für `render_hash`; Entfernung der ungenutzten Tabelle `deployments` 
 
 | Datum | Änderung |
 |---|---|
+| 08.12.2026 | Review PR #117 (H3d): R1 Listenkontext auch in der Fragment-URL; R2 leere Revisionsfolgeseite eines gültigen Cursors (Entzug, Löschung) im Web-Adapter als nicht verfügbar (404), Core unverändert; R3 feste Feldkataloge der Admin-Diagnose, Versuchsdiagnose auch ohne Zielzeilen; Tests HA17/HA18/HC22/HD23/HR01–HR05/HF08, Mutationsproben MU13–MU16 (`docs/ui/H3D.md` Abschnitt 8a) |
+| 07.12.2026 | H3d umgesetzt (zur Prüfung): globale History-Oberfläche (Menüpunkt, Liste, Ereignis-, Revisions- und Vergleichsansicht), Web-Integration E186 (Sitzungsschlüssel, Verwerfen bei Anmeldung), Tests `tests/ui/h3d.php` (A–H, RR/RC), Mutationsproben MU01–MU12, Browserprüfung `h3d_browser.ps1`, Golden-Ausnahme `exceptions-h3d.json` mit engem Vertragsdiff; keine Core-Änderung; Abschnitt 5n und `docs/ui/H3D.md` |
 | 07.12.2026 | Review PR #116 (H3c2 Abschluss): R1 Rückgabevertrag der Übersicht (`null` für deaktiviertes, nicht vorhandenes Konto, abweichende DB-Rolle, nicht zugelassene Rolle; Kontoprüfung über `ActorAccess::activeCondition()` in derselben Lesesicht); R2 Mutationsprobe für den gebündelten historischen Leser (MZ42); Blockgrenze `RUN_CHUNK` und blockweise J5 mit Nachweis SK; Mutationsproben MZ01–MZ45; Vektoren unverändert |
 | 07.12.2026 | H3c2 Phase B umgesetzt: `ZoneSyncEvaluator`, Ergebnisobjekte, `SyncViewPolicy`, `getZoneSync()`, `listZoneSyncOverview()`, gemeinsamer gebündelter Faktenleser mit lesenden Store-Erweiterungen, `REF_RUN` öffentlich; Tests h3c2_pure/h3c2 (RR, RC)/h3c2_static/h3c2_mutation (MZ01–MZ45), gezielte Anpassung H3c1 SS06/SS09 und MC11/MC14/MC19/MC21/MC26/MC31; Klarstellung `monitoring` ≙ `zone_verify`; eingefrorene Vektoren unverändert |
 | 07.12.2026 | H3c2 Phase A abgeschlossen: M1–M16 und A1–A6 bestätigt; abschließende Präzisierungen B1 (schreibbezogene Lücke vor dem agent_check von S_t) und B2 (Beobachtungsverlust mit Versuchs-ID kein Ausschluss des gebundenen Abschlusses); Vektoren 134 (3 neu, 131 unverändert), SHA-256 `6ebf9dd0…c17d`, eingefroren; Phase B freigegeben |

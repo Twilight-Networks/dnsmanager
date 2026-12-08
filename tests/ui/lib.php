@@ -100,7 +100,8 @@ function cgi(string $method, string $path, string $body, array &$cookies, array 
     // U6: auch Content-Security-Policy-Report-Only (Golden-Läufe nutzen den Standardmodus 'enforce', dort nie vorhanden)
     preg_match_all('/^(Content-type|X-Content-Type-Options|X-Frame-Options|Referrer-Policy|Content-Security-Policy-Report-Only|Content-Security-Policy|Allow): (.*)$/mi', $head, $hh, PREG_SET_ORDER);
     $hdr = array_map(fn($x) => strtolower($x[1]) . ': ' . trim($x[2]), $hh); sort($hdr);
-    return ['status' => $status, 'location' => $loc, 'body' => $resp, 'headers' => $hdr];
+    // H3d: vollständiger Kopf zusätzlich (z. B. Cache-Control); bestehende Felder unverändert
+    return ['status' => $status, 'location' => $loc, 'body' => $resp, 'headers' => $hdr, 'head' => $head];
 }
 
 function sessRaw(array $c): string { $f = T . '/sess/sess_' . ($c['twl_dnsmgr_sid'] ?? 'x'); clearstatcache(); return is_file($f) ? (string)file_get_contents($f) : ''; }
