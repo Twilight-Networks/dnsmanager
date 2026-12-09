@@ -10,8 +10,8 @@
  * - Rechter Editor (edit_id bzw. add_new, D2) mit templates/zone_editor_form.php. Ohne JavaScript übernimmt
  *   „Typ übernehmen“ bei der Anlage den Zonentyp per POST auf diese Seite (CSRF-geprüft, keine Schreiboperation).
  * - Zonenprüfung (named-checkzone-Ergebnisse) als Hinweis mit aufklappbaren Details.
- * - H3e: Spalte „Synchronisation“ mit dem fachlichen Zustand aus EINEM gebündelten Aufruf von
- *   ZoneSyncReadService::listZoneSyncOverview() (Zuordnung nach Zonen-ID, Link auf pages/zone_sync.php); ohne Projektion
+ * - H3e: Spalte „Synchronisation“ mit dem fachlichen Zustand aus EINEM gebündelten Aufruf der Synchronisationsübersicht
+ *   (zone_sync_overview_map(), Zuordnung nach Zonen-ID, Link auf pages/zone_sync.php); ohne Projektion
  *   „nicht verfügbar“, nie ein positiver Zustand. Der operative Status bleibt davon getrennt. Je Zone ein Einstieg in die
  *   zentrale History mit vorausgewähltem Zonenfilter (pages/history.php?zone=<id>).
  */

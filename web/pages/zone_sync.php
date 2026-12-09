@@ -3,7 +3,8 @@
  * Datei: pages/zone_sync.php
  * Zweck: Synchronisationsdetails einer Zone (H3e, docs/ui/H3E.md): fachlicher Zustand, öffentlicher Grund, Lesezeitpunkt
  *        und Zeitbasis, nachgewiesener veröffentlichter Stand P mit Link zum Publish-Lauf, Zielserver, Rückstände und die
- *        freigegebenen Admin-Diagnosefelder – ausschließlich über ZoneSyncReadService::getZoneSync().
+ *        freigegebenen Admin-Diagnosefelder – ausschließlich über getZoneSync() des Synchronisations-Lesedienstes
+ *        (Aufruf nur im Adapter zone_sync_detail(), inc/web/zone_sync_view.php).
  *
  * - Parameter: zone (positive Ganzzahl).
  * - Aktueller Head: getrennt über den vorhandenen autorisierten History-Lesepfad ZoneHistoryReadService::
@@ -34,11 +35,7 @@ try {
     if ($zoneId === null) {
         $state = 'not_found';
     } else {
-        try {
-            $sync = zone_sync_service($pdo, $sealer)->getZoneSync($actor, $zoneId);
-        } catch (InvalidArgumentException) {
-            $sync = null;
-        }
+        $sync = zone_sync_detail($pdo, $sealer, $actor, $zoneId);
         if ($sync === null) {
             $state = 'not_found';
         } elseif (($sync['deleted'] ?? false) !== true) {

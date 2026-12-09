@@ -5,7 +5,9 @@
  *        docs/ui/H3E.md).
  *
  * - Service-Komposition: ZoneSyncReadService (H3c2) mit dem History-Sitzungsschlüssel aus H3d (history_sealer(), E186);
- *   keine zweite Schlüsselverwaltung.
+ *   keine zweite Schlüsselverwaltung. Einziger Ort außerhalb des Core, der die öffentlichen Lesepfade getZoneSync() und
+ *   listZoneSyncOverview() aufruft (statische Prüfungen SS06/SZ04 der History-Suiten); Seiten nutzen nur die Funktionen
+ *   dieser Datei. Fakten, Evaluator, Projektion und Ergebnisobjekte werden hier nie verwendet.
  * - Zustände, Gründe, P und Rückstände stammen ausschließlich aus der rollenbezogenen Projektion des Core
  *   (SyncViewPolicy). Diese Datei leitet nichts ab: keine Synchronisations-, Serial-, Verifikations-, Fencing- oder
  *   P-Regeln, kein Vergleich von Head und P, keine Altersberechnung.
@@ -61,6 +63,21 @@ const ZONE_SYNC_RESIDUE_STYLE = [
 function zone_sync_service(PDO $pdo, HistoryRefSealer $sealer): ZoneSyncReadService
 {
     return new ZoneSyncReadService($pdo, new ZoneAccess($pdo), new ActorAccess($pdo), null, $sealer);
+}
+
+/**
+ * Projektion einer Zone (getZoneSync) für die Detailseite; null = nicht vorhanden, nicht berechtigt oder ungültige Zonen-ID
+ * (einheitlich nicht verfügbar).
+ *
+ * @return array<string, mixed>|null
+ */
+function zone_sync_detail(PDO $pdo, HistoryRefSealer $sealer, Actor $actor, int $zoneId): ?array
+{
+    try {
+        return zone_sync_service($pdo, $sealer)->getZoneSync($actor, $zoneId);
+    } catch (InvalidArgumentException) {
+        return null;
+    }
 }
 
 /** Link auf die Synchronisationsdetails einer Zone */

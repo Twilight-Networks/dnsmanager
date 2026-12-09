@@ -23,7 +23,7 @@ Auch Deployment und Versionsanhebung gehören nicht dazu.
 
 | Datei | Aufgabe |
 |---|---|
-| `web/inc/web/zone_sync_view.php` (neu) | Web-Adapter und Darstellung: `zone_sync_service()`, `zone_sync_overview_map()`, Kennzeichen, Karten, Admin-Diagnose über feste Feldkataloge `ZONE_SYNC_DIAG_*` |
+| `web/inc/web/zone_sync_view.php` (neu) | Web-Adapter und Darstellung: `zone_sync_service()`, `zone_sync_detail()`, `zone_sync_overview_map()`, Kennzeichen, Karten, Admin-Diagnose über feste Feldkataloge `ZONE_SYNC_DIAG_*`; einziger Ort außerhalb des Core mit den Sync-Lesepfaden (Abschnitt 5a) |
 | `web/pages/zone_sync.php` (neu) | Synchronisationsdetails; `requireRole(HISTORY_ROLES)` |
 | `web/pages/zones.php` | Spalte „Synchronisation“ mit Zustand (Link auf die Details) und darunter dem History-Einstieg der Zone |
 | `web/pages/records.php` | Kopfaktionen „History“ und „Synchronisation“ der Zone |
@@ -138,7 +138,7 @@ Erwartungen: Core-Ausgabe im selben Prozess als Orakel, nicht die Implementierun
 | C Darstellung | EC01 Zonenliste = Übersicht (admin, zoneadmin); EC02 alle öffentlichen Zonenzustände mit echten Nachweisen; EC03 Details je Zone (Zustand, Grund, Ziele, Head, P, Laufverweis öffnet den Lauf); EC04 P ≠ Head gekennzeichnet; EC05 zoneadmin und Laufverweis; EC06/EC07 Übersicht nicht verfügbar ⇒ „nicht verfügbar“, nie positiv; EC08 Details ohne Schlüssel 503; EC09 operativ erfolgreicher legacy-Publish mit Kennzeichen 0 bleibt `unknown` ohne P |
 | S Sitzungsschlüssel | ES01 ein Schlüssel für Zonenliste, Details und History; ES02 Laufverweis nur in der eigenen Sitzung; ES03 Schlüssel nicht im HTML |
 | R Darstellung ohne DB | ER01 alle Zustände, Gründe, Rückstandsarten, Basen in de/en/es; ER02 je Zustand eigenes Symbol; ER03 unbekannter Wert und fehlende Projektion neutral; ER04 Escaping; ER05 Diagnose nur über Kataloge, zoneadmin ohne; ER06 Kataloge = Vertrag 5p; ER07 P ohne Revisionsnummer, Kennzeichen, Wasserstand, möglicher Rückstand, `content_equal`; ER08 kein P ⇒ keine erfundene Veröffentlichung; ER09 Kennzeichen |
-| G statisch | EG01 keine Zustandsableitung, kein SQL, keine Schreibpfade; EG02 ein Übersichtsaufruf, kein `getZoneSync()` in der Liste; EG03 Rollenprüfung zuerst, nur `history_sealer()`; EG04 Sprachschlüssel; EG05 keine externen URLs, keine Inline-Skripte/-Stile; EG06 Umfang gegen die Basis (`H3E_BASE`); EG07 Vektoren unverändert |
+| G statisch | EG01 keine Zustandsableitung, kein SQL, keine Schreibpfade; EG02 ein Übersichtsaufruf, kein `getZoneSync()` in der Liste; EG03 Rollenprüfung zuerst, nur `history_sealer()`; EG04 Sprachschlüssel; EG05 keine externen URLs, keine Inline-Skripte/-Stile; EG06 Umfang gegen die Basis (`H3E_BASE`, mit der Ausnahme aus Abschnitt 5a); EG07 Vektoren unverändert |
 | H Performance | EH01 genau ein `listZoneSyncOverview()`, gleiche Anweisungszahl bei 1/50 (zoneadmin) und 6/55 Zonen (admin); EH02 Zonenliste gesamt unabhängig von der Zonenzahl (kein N+1); EH03 Details nur `getZoneSync()` und `listZoneRevisions()`; EH04–EH06 keine Schreibanweisungen, Sperren, Tabellenänderungen oder Agent-Aufrufe; EH07 keine PHP-Meldungen |
 
 Mutationsproben `tests/ui/h3e_mutations.php` (ME01–ME09, je eine Stelle der Testkopie, byte-gleich zurückgesetzt):
@@ -172,6 +172,38 @@ Golden:
 - **Enger Nachweis:** `php contract_diff.php <basis.json> <ergebnis.json> h3e`.
   - Nur die Linkpaare `pages/history.php?zone=N` und `pages/zone_sync.php?zone=N` für Zonen, auf die die Seite bereits verlinkt, kommen hinzu.
   - Formulare sind unverändert, nichts wurde entfernt, alle übrigen Seiten sind unverändert.
+
+## 5a. Gezielte Anpassung bestehender statischer Prüfungen (freigegeben 09.12.2026)
+
+Die statischen Prüfungen SS06 (`tests/history/h3c1_static_test.php`) und SZ04 (`tests/history/h3c2_static_test.php`)
+stammen aus der Zeit vor H3e. Sie verboten jede Verwendung von `ZoneSyncReadService`, der Pfade `getZoneSync()` und
+`listZoneSyncOverview()` und der Zustandscodes außerhalb des Core. Die formale Regression des ersten H3e-Heads `6166d92`
+scheiterte daran. Die Nutzung der öffentlichen Lesepfade durch den Web-Adapter ist mit H3e bestimmungsgemäß; die
+Anpassung hat der Maintainer am 09.12.2026 ausdrücklich freigegeben. Fall-IDs und alle übrigen Prüfinvarianten bleiben
+unverändert; es gibt keine pauschale Ausnahme einer Datei.
+
+| Prüfung | Anpassung | weiterhin verboten |
+|---|---|---|
+| SS06 | genau `web/inc/web/zone_sync_view.php` darf `ZoneSyncReadService` verwenden | `ZoneSyncFacts` und `getZoneSyncFacts()` auch dort; der Lesedienst in jeder anderen Datei außerhalb des Core (Seiten, API, Skripte) |
+| SZ04 | genau dieser Adapter darf `getZoneSync()`/`listZoneSyncOverview()` aufrufen und die öffentlichen Zustands- und Grundcodes als Schlüssel seiner Darstellungstabellen enthalten | interne Grundnamen (`reference_incomplete`, `serial_decision_conflict`), `ZoneSyncEvaluator`, `SyncViewPolicy`, Ergebnisobjekte (`ZoneSyncResult`, `TargetSyncResult`, `PublishedState`, `SyncResidue`) auch im Adapter; Pfade und Zustandscodes in allen übrigen Dateien |
+| EG06 | lässt unter `tests/history/` genau diese beiden Prüfdateien zu | jede andere Änderung an Core, Agent, Schema, Actions, API, Vektoren und History-Suiten |
+
+Dazu verlagert H3e den Aufruf von `getZoneSync()` vollständig in den Adapter (`zone_sync_detail()`); die Seiten
+erwähnen den Lesedienst nicht mehr.
+
+Gezielte Prüfung: positiv bestehen SS06 und SZ04 (H3c1 statisch 12/12, H3c2 statisch 8/8). Acht Gegenproben in einer
+Kopie werden jeweils erkannt:
+
+| Gegenprobe | erkannt durch |
+|---|---|
+| G1 `getZoneSyncFacts()` im Adapter | SS06 |
+| G2 `ZoneSyncFacts` im Adapter | SS06 |
+| G3 interner Grund `reference_incomplete` im Adapter | SZ04 |
+| G4 `SyncViewPolicy` im Adapter | SZ04 |
+| G5 `ZoneSyncEvaluator` im Adapter | SZ04 |
+| G6 `getZoneSync()` in einer Seite | SZ04 |
+| G7 `ZoneSyncReadService` in einer Seite | SS06 |
+| G8 öffentlicher Zustandscode in einer Seite | SZ04 |
 
 ## 6. Bekannte Einschränkungen
 

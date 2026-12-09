@@ -602,7 +602,7 @@ if ($G('G')) {
         && substr_count($src['web/inc/web/zone_sync_view.php'], '->listZoneSyncOverview(') === 1 && $zonesCalls === 1, 'EG02', 'Zonenliste: genau ein gebündelter Übersichtsaufruf, kein getZoneSync()');
     $p1 = strpos($src['web/pages/zone_sync.php'], 'requireRole(HISTORY_ROLES);');
     $p2 = strpos($src['web/pages/zone_sync.php'], 'actorFromSession()');
-    $p3 = strpos($src['web/pages/zone_sync.php'], 'zone_sync_service(');
+    $p3 = strpos($src['web/pages/zone_sync.php'], 'zone_sync_detail(');
     ok($p1 !== false && $p2 !== false && $p3 !== false && $p1 < $p2 && $p1 < $p3 && substr_count($src['web/inc/web/zone_sync_view.php'], 'history_sealer()') === 1
         && !str_contains($all, 'generateKey(') && !str_contains($all, "\$_SESSION['history"), 'EG03',
         'Rollenprüfung vor Akteur und Diensten; Schlüssel nur über history_sealer() (keine zweite Schlüsselverwaltung)');
@@ -628,8 +628,11 @@ if ($G('G')) {
     $base = getenv('H3E_BASE') ?: '';
     if ($base !== '') {
         exec('git -C ' . escapeshellarg($REPO) . ' diff --name-only ' . escapeshellarg($base) . ' HEAD 2>&1', $files, $rc);
-        $core = array_values(array_filter($files, static fn (string $f): bool => preg_match('#^(web/inc/app/|agent/|sql/|web/actions/|web/api/|tests/sync_state_vectors\.json$|tests/history/)#', $f) === 1));
-        ok($rc === 0 && $core === [], 'EG06', "Umfang gegen $base: keine Änderungen an Core, Agent, Schema, Actions, API, Sync-Vektoren oder History-Suiten " . json_encode($core));
+        // H3e: gezielt freigegeben (09.12.2026) nur die statischen Prüfungen SS06 und SZ04 der History-Suiten
+        $histOk = ['tests/history/h3c1_static_test.php', 'tests/history/h3c2_static_test.php'];
+        $core = array_values(array_filter($files, static fn (string $f): bool => !in_array($f, $histOk, true)
+            && preg_match('#^(web/inc/app/|agent/|sql/|web/actions/|web/api/|tests/sync_state_vectors\.json$|tests/history/)#', $f) === 1));
+        ok($rc === 0 && $core === [], 'EG06', "Umfang gegen $base: keine Änderungen an Core, Agent, Schema, Actions, API, Sync-Vektoren oder History-Suiten (ausgenommen die freigegebenen Prüfungen SS06/SZ04) " . json_encode($core));
         $vec = hash('sha256', (string)shell_exec('git -C ' . escapeshellarg($REPO) . ' show HEAD:tests/sync_state_vectors.json'));
         ok($vec === '6ebf9dd0dc59da7aad509aa9ac67e1640c07fe048b30c3df64eaf138fd75c17d', 'EG07', 'normative Sync-Vektoren unverändert (SHA-256 ' . substr($vec, 0, 12) . '…)');
     }
