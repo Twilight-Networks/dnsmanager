@@ -80,7 +80,10 @@ Fachlicher Inhalt der Details:
   - Kein Alter und keine Aussage über die Aktualität.
 - **Rückstände:**
   - Art nach Core, mit Bedeutung.
-  - `residue_inactive_unobserved` als „Möglicher Rückstand, nicht beobachtet“.
+  - `residue_inactive_unobserved` als „Möglicher Rückstand“: Der deaktivierte Server war Ziel eines
+    Veröffentlichungsversuchs, das Vorhandensein der Zone ist nicht nachgewiesen (keine behauptete Verteilung).
+  - `residue_inactive_server`: Es liegt eine Beobachtung vor, die die Abwesenheit der Zone nicht bestätigt (keine
+    behauptete Anwesenheit, der Beobachtungszustand kann auch unbekannt sein).
 
 Zustände unterscheiden sich durch Text und je eigenes Symbol, nicht nur durch Farbe:
 

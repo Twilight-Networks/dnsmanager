@@ -443,7 +443,8 @@ if ($G('C')) {
     ok($o1['state'] === 'pending_clean' && $o1['published'] !== null && $o1['published']['revisionNo'] < $h1['revisionNo']
         && str_contains($sc, 'rev=' . $h1['revisionNo'] . '"') && str_contains($sc, 'rev=' . $o1['published']['revisionNo'] . '"')
         && str_contains(text($sc), 'historischer Revisionsstand') && str_contains(text($sc), 'Dieser Stand muss nicht der aktuelle Stand sein')
-        && str_contains(text($sc), 'in einer eigenen Abfrage gelesen'), 'EC04',
+        && str_contains(text($sc), 'Der aktuelle Stand stammt aus einer separaten History-Abfrage.')
+        && str_contains(text($sc), 'Der Synchronisationszustand bezieht sich auf den Stand zum Zeitpunkt seiner Ermittlung.'), 'EC04',
         "P ≠ Head: Head-Revision {$h1['revisionNo']} und nachgewiesene Revision {$o1['published']['revisionNo']} getrennt gekennzeichnet, kein Vergleich in der UI");
     // zoneadmin sieht dieselben öffentlichen Werte; Laufverweis mit eigenem Sitzungsschlüssel
     $oz = syncOracle($ZONEADMIN, 1);
@@ -571,7 +572,8 @@ if ($G('R')) {
         'Diagnosekataloge = Feldvertrag Abschnitt 5p (admin zusätzlich)');
     $t = text($adm);
     ok(str_contains($t, 'keine Revisionsnummer') && str_contains($t, 'Kennzeichen 2') && str_contains($t, 'Monitoring-Wasserstand (kein Publish-Lauf dieser Zone)')
-        && str_contains($t, 'Möglicher Rückstand, nicht beobachtet') && str_contains($t, '(Name aus der Beobachtung)') && str_contains($t, 'Inhalt gleich, Serial abweichend')
+        && str_contains($t, 'Möglicher Rückstand') && str_contains($t, 'Der deaktivierte Server war Ziel eines Veröffentlichungsversuchs. Ob die Zone dort vorhanden ist, ist nicht nachgewiesen.')
+        && !str_contains($t, 'verteilt') && str_contains($t, '(Name aus der Beobachtung)') && str_contains($t, 'Inhalt gleich, Serial abweichend')
         && str_contains($t, 'Ein Monitoring-Wasserstand ist kein Publish-Lauf dieser Zone.'), 'ER07',
         'P ohne Revisionsnummer, unbekanntes Kennzeichen, Monitoring-Wasserstand, möglicher Rückstand und content_equal unterscheidbar gekennzeichnet');
     $none = zone_sync_states_card(['zoneId' => 7, 'published' => null], null, false, true);
