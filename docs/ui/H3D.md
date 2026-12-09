@@ -13,7 +13,7 @@ aufklappbaren Zeilen mit bedarfsgerecht geladenen Details, Ereignis-, Revisions-
 Web-Integration des Sitzungsschlüssels (E186).
 
 Nicht enthalten (spätere Pakete): History-Einstiege aus Zonen- oder Record-Ansichten, Synchronisationsstatus und
-zonenbezogene Sync-Ansichten (H3e), Discard, Restore, Retention, MCP, Deployment.
+zonenbezogene Sync-Ansichten (H3e, umgesetzt in [`H3E.md`](H3E.md)), Discard, Restore, Retention, MCP, Deployment.
 
 ## 2. Architektur
 

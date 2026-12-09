@@ -10,6 +10,8 @@
  * SS02 kein SELECT * in den neuen Dateien und Lesemethoden · SS03 Lesepfade ohne Schreib-, Sperr- oder DDL-Anweisungen
  * SS04 jede Datenabfrage der neuen Services mit Berechtigung · SS05 jede öffentliche Lesemethode in einer Lesesicht bzw.
  * mit assertActiveOn als erster Anweisung · SS06 Faktenleser und Fakten nicht aus Adaptern, Seiten, API oder Skripten
+ * (H3e, freigegeben 09.12.2026: der Web-Adapter web/inc/web/zone_sync_view.php darf den Lesedienst ZoneSyncReadService
+ * mit seinen öffentlichen Projektionspfaden verwenden; Fakten und getZoneSyncFacts() bleiben auch dort verboten)
  * · SS07 readInSnapshot mit denselben Spalten wie lockAndRead · SS08 feste Spalten der Lesemethoden · SS09 Evaluator und
  * SyncViewPolicy nur als eigene Dateien (H3c2, freigegeben 07.12.2026), keine Zustandsableitung in den H3c1-Lesepfaden
  * · SS10 Wächter „gelöschte Zone“ der Publish History
@@ -157,7 +159,10 @@ foreach (['web', 'scripts', 'agent'] as $dir) {
             'web/inc/app/publish/ZoneSyncEvaluator.php'], true)) {
             continue;
         }
-        if (preg_match('/\b(ZoneSyncReadService|ZoneSyncFacts|getZoneSyncFacts)\b/', $read($f->getPathname()))) {
+        // H3e (freigegeben 09.12.2026, PR #118): der Web-Adapter der Synchronisationsansichten darf den Lesedienst mit
+        // seinen öffentlichen Projektionspfaden verwenden; Fakten (ZoneSyncFacts, getZoneSyncFacts) bleiben auch dort verboten
+        $pattern = $rel === 'web/inc/web/zone_sync_view.php' ? '/\b(ZoneSyncFacts|getZoneSyncFacts)\b/' : '/\b(ZoneSyncReadService|ZoneSyncFacts|getZoneSyncFacts)\b/';
+        if (preg_match($pattern, $read($f->getPathname()))) {
             $adapters[] = $rel;
         }
     }

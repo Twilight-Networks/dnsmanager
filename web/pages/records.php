@@ -12,6 +12,8 @@
  * - Rechter Editor (edit_id bzw. add_new) mit einheitlichem Formular (templates/record_editor_form.php) und
  *   serverseitiger Vorschau/DIFF. Ohne JavaScript sendet „Vorschau“ das Formular per POST an diese Seite
  *   (CSRF-geprüft, dieselbe Vorschaufunktion wie actions/record_preview.php, keine Schreibzugriffe).
+ * - H3e: Einstiege in die zentrale History der Zone (pages/history.php?zone=<id>, vorausgewählter Zonenfilter) und in die
+ *   Synchronisationsdetails (pages/zone_sync.php?zone=<id>); keine eigene Record-History.
  * Zugriff: requireRole(['admin', 'zoneadmin']) und Zonenberechtigung (ZoneAccess); fremde Zonen 403.
  * Aufruf: GET /pages/records.php?zone_id={id}[&edit_id={id}|&add_new=1[&type=X]]; POST mit preview=1 (Vorschau)
  */
@@ -25,6 +27,7 @@ require_once __DIR__ . '/../inc/app/zones/ZoneReadService.php';
 require_once __DIR__ . '/../inc/app/records/RecordReadService.php';
 require_once __DIR__ . '/../inc/web/web_adapter.php';
 require_once __DIR__ . '/../inc/web/record_editor.php';
+require_once __DIR__ . '/../inc/web/zone_sync_view.php';
 include __DIR__ . '/../templates/layout.php';
 
 // Zugriffskontrolle: Nur Admins oder Zone-Admins erlaubt
@@ -116,7 +119,7 @@ $addButton = '<a href="' . ui_e($zoneUrl) . '&amp;add_new=1" class="btn btn-succ
 
 echo ui_page_header(sprintf($LANG['dns_records_for'], rtrim($zone['name'], '.')), [
     'subtitle' => sprintf($LANG['records_count'], count($records)),
-    'actionsHtml' => $zoneSelect . $addButton,
+    'actionsHtml' => $zoneSelect . zone_history_buttons((int)$zone['id'], true) . $addButton,
 ]);
 if ($conflictRec !== null) {
     echo ui_notice('info', sprintf($LANG['record_dyndns_conflict_notice'], $conflictRec['name']), ['icon' => 'shield-lock']);

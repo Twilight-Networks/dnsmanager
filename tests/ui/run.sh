@@ -16,6 +16,9 @@
 #   UIG_FENCE_DOMAIN=<uuid> run.sh h3d <SHA>     H3d: History-Oberfläche (tests/ui/h3d.php unter RR und RC; Testdaten über die
 #                                                echten Schreibpfade); UIG_H3D_MUTATIONS=1 zusätzlich Mutationsproben MU01–MU16
 #   UIG_H3D_DATA=1 run.sh serve <SHA>           H3d: Testkopie zusätzlich mit den History-Testdaten (Screenshots)
+#   UIG_FENCE_DOMAIN=<uuid> run.sh h3e <SHA>     H3e: zonenbezogene History und Synchronisationsstatus (tests/ui/h3e.php unter RR
+#                                                und RC); UIG_H3E_MUTATIONS=1 zusätzlich Mutationsproben ME01–ME09
+#   UIG_H3E_DATA=1 run.sh serve <SHA>           H3e: Testkopie mit History- und Synchronisations-Testdaten (Screenshots)
 #
 # Ablauf: eigener GitHub-Klon → git archive des Commits nach /tmp/dnsmgr-uig/app; Konfiguration aus
 # web/config/ui_config-sample.php (isolierte DB dnsmgr_uig_*, eigener DB-Benutzer, Log in Datei, Sprache de);
@@ -28,7 +31,7 @@ H=$(cd "$(dirname "$0")" && pwd)
 T=/tmp/dnsmgr-uig
 OUT_DIR=${OUT_DIR:-/root/dnsmgr-uig-results}
 REPO=${REPO:-https://github.com/Twilight-Networks/dnsmanager.git}
-[[ "$MODE" =~ ^(record|compare|serve|matrix|h3d)$ ]] && [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "Aufruf: run.sh record|compare|serve|matrix|h3d <40-stelliger Commit-SHA> [basis.json] [ausnahmen.json]"; exit 2; }
+[[ "$MODE" =~ ^(record|compare|serve|matrix|h3d|h3e)$ ]] && [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "Aufruf: run.sh record|compare|serve|matrix|h3d|h3e <40-stelliger Commit-SHA> [basis.json] [ausnahmen.json]"; exit 2; }
 [ "$MODE" = compare ] && [ ! -f "$BASELINE" ] && { echo "Basisdatei fehlt: $BASELINE"; exit 2; }
 [ "${UIG_CSP_REPORT_ONLY:-0}" = 1 ] && [ "$MODE" != serve ] && { echo "UIG_CSP_REPORT_ONLY nur im Modus serve (Golden-Läufe im CSP-Standardmodus)"; exit 2; }
 CSPM=${UIG_CSP_MODE:-}
@@ -39,7 +42,7 @@ if [ "$CSPM" = report-only ] || { [ -z "$CSPM" ] && [ "${UIG_CSP_REPORT_ONLY:-0}
 
 cleanup() {
   [ -f $T/pids ] && kill $(cat $T/pids) 2>/dev/null
-  mariadb -e "DROP DATABASE IF EXISTS dnsmgr_uig_tpl; DROP DATABASE IF EXISTS dnsmgr_uig_app; DROP DATABASE IF EXISTS dnsmgr_uig_h3s; DROP USER IF EXISTS 'uigweb'@'localhost'" 2>/dev/null
+  mariadb -e "DROP DATABASE IF EXISTS dnsmgr_uig_tpl; DROP DATABASE IF EXISTS dnsmgr_uig_app; DROP DATABASE IF EXISTS dnsmgr_uig_h3s; DROP DATABASE IF EXISTS dnsmgr_uig_h3e; DROP USER IF EXISTS 'uigweb'@'localhost'" 2>/dev/null
   cd /; rm -rf $T
 }
 
@@ -134,6 +137,9 @@ if [ "$MODE" = serve ]; then
   if [ "${UIG_H3D_DATA:-0}" = 1 ]; then
     # H3d: History-Testdaten über die echten Schreibpfade (nach dem Zurücksetzen und den Anmeldungen, ohne Tests)
     H3D_SCENARIO_ONLY=1 php $H/h3d.php "$(cd $H/../.. && pwd)" || { echo "ABBRUCH: H3d-Testdaten"; exit 1; }
+  elif [ "${UIG_H3E_DATA:-0}" = 1 ]; then
+    # H3e: History- und Synchronisations-Testdaten (H3d-Szenario und H3e-Szenario, ohne Tests)
+    H3E_SCENARIO_ONLY=1 php $H/h3e.php "$(cd $H/../.. && pwd)" || { echo "ABBRUCH: H3e-Testdaten"; exit 1; }
   fi
   install -m 644 -o root -g root $H/serve_router.php $T/serve_router.php   # für www-data lesbar (Harness liegt ggf. unter /root)
   install -d -m 755 -o root -g root $T/ui && install -m 644 -o root -g root $H/showcase/* $T/ui/   # U3: Testseiten unter /__ui/
@@ -175,6 +181,18 @@ if [ "$MODE" = h3d ]; then
   rc=0
   for iso in RR RC; do echo "--- H3d $iso"; H3D_ISO=$iso php $H/h3d.php "$(cd $H/../.. && pwd)" || rc=1; done
   if [ "${UIG_H3D_MUTATIONS:-0}" = 1 ]; then echo "--- H3d Mutationsproben"; php $H/h3d_mutations.php "$(cd $H/../.. && pwd)" || rc=1; fi
+  echo "Publish-Sperre danach frei: $(mariadb -N -e "SELECT IS_FREE_LOCK('dnsmanager_publish_all')"); Arbeitsverzeichnisse www-data übrig: $(find /tmp -maxdepth 1 -name 'dnsmanager-work-*' -user www-data | wc -l)"
+  exit $rc
+fi
+
+if [ "$MODE" = h3e ]; then
+  # H3e (docs/ui/H3E.md): zonenbezogene History-Einstiege und Synchronisationsstatus unter REPEATABLE READ und READ
+  # COMMITTED; Testdaten einmal je Lauf (H3d- und H3e-Szenario), Sicherung in dnsmgr_uig_h3e (beim Aufräumen entfernt).
+  # H3E_BASE (optional) = Basis-Commit für den Umfangsnachweis EG06. UIG_H3E_MUTATIONS=1: Mutationsproben ME01–ME09.
+  [ -f $T/app/web/pages/zone_sync.php ] || { echo "ABBRUCH: Commit ohne Synchronisationsdetails"; exit 1; }
+  rc=0
+  for iso in RR RC; do echo "--- H3e $iso"; H3E_ISO=$iso php $H/h3e.php "$(cd $H/../.. && pwd)" || rc=1; done
+  if [ "${UIG_H3E_MUTATIONS:-0}" = 1 ]; then echo "--- H3e Mutationsproben"; php $H/h3e_mutations.php "$(cd $H/../.. && pwd)" || rc=1; fi
   echo "Publish-Sperre danach frei: $(mariadb -N -e "SELECT IS_FREE_LOCK('dnsmanager_publish_all')"); Arbeitsverzeichnisse www-data übrig: $(find /tmp -maxdepth 1 -name 'dnsmanager-work-*' -user www-data | wc -l)"
   exit $rc
 fi

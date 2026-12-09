@@ -117,7 +117,7 @@ $changedZones = (int)($publishStatus['changedZones'] ?? 0);
             <a href="pages/dashboard.php" class="<?= isActive('dashboard.php') ?>"><?= ui_icon('grid-1x2') ?><span><?= $LANG['menu_dashboard'] ?></span></a>
 
             <div class="app-nav-label"><?= htmlspecialchars($LANG['nav_group_dns']) ?></div>
-            <a href="pages/zones.php" class="<?= isActive('zones.php') ?><?= isActive('records.php') !== '' ? ' active' : '' ?>"><?= ui_icon('globe2') ?><span><?= $LANG['zones'] ?></span><?php if ($changedZones > 0): ?><span class="app-nav-count" title="<?= htmlspecialchars(sprintf($LANG['publish_pending_zones'], $changedZones)) ?>"><?= $changedZones ?></span><?php endif; ?></a>
+            <a href="pages/zones.php" class="<?= isActive('zones.php') ?><?= isActive('records.php') !== '' || isActive('zone_sync.php') !== '' ? ' active' : '' ?>"><?= ui_icon('globe2') ?><span><?= $LANG['zones'] ?></span><?php if ($changedZones > 0): ?><span class="app-nav-count" title="<?= htmlspecialchars(sprintf($LANG['publish_pending_zones'], $changedZones)) ?>"><?= $changedZones ?></span><?php endif; ?></a>
             <?php if ($isAdmin): ?>
                 <a href="pages/dyndns.php" class="<?= isActive('dyndns.php') ?>"><?= ui_icon('router') ?><span><?= $LANG['menu_dyndns'] ?></span></a>
             <?php endif; ?>
@@ -190,14 +190,14 @@ $changedZones = (int)($publishStatus['changedZones'] ?? 0);
 $pageKeys = ['dashboard.php' => 'menu_dashboard', 'zones.php' => 'zones', 'records.php' => 'records', 'servers.php' => 'menu_servers',
     'dyndns.php' => 'menu_dyndns', 'users.php' => 'users', 'system_health.php' => 'system_status', 'update.php' => 'menu_check_updates',
     'history.php' => 'menu_history', 'history_event.php' => 'history_event_title', 'history_revision.php' => 'history_revision_title',
-    'history_compare.php' => 'history_compare_title'];
+    'history_compare.php' => 'history_compare_title', 'zone_sync.php' => 'history_sync_title'];
 $currentPage = basename($_SERVER['PHP_SELF'] ?? '');
 ?>
 <div class="app-main">
 <header class="app-pagebar d-none d-lg-flex">
     <nav class="app-crumbs" aria-label="<?= htmlspecialchars($LANG['breadcrumb']) ?>">
         <span>DNS Manager</span>
-        <?php if ($currentPage === 'records.php'): ?>
+        <?php if ($currentPage === 'records.php' || $currentPage === 'zone_sync.php'): ?>
             <span class="sep" aria-hidden="true">/</span><a href="pages/zones.php"><?= $LANG['zones'] ?></a>
         <?php endif; ?>
         <?php if ($historyActive && $currentPage !== 'history.php'): ?>

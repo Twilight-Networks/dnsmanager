@@ -1,7 +1,7 @@
 <?php
 /**
  * Datei: tests/ui/h3d_count.php
- * Zweck: Zählung der Datenbankanweisungen je Request für den Performance-Nachweis H3d (HH01–HH03). Nur in der
+ * Zweck: Zählung der Datenbankanweisungen je Request für den Performance-Nachweis H3d (HH01–HH03) und H3e (EH01–EH04). Nur in der
  *        isolierten Testkopie: run.sh (Modus h3d) stellt AppBootstrap::createPdo() der Testkopie so um, dass es diese
  *        Klasse verwendet, wenn sie geladen ist; geladen wird sie ausschließlich per auto_prepend_file über eine
  *        zusätzliche ini-Datei (PHP_INI_SCAN_DIR) für einzelne Mess-Requests. Ohne diese Datei läuft die Testkopie
@@ -17,7 +17,7 @@ final class H3dCountingPDO extends PDO
     /** @var list<array{caller: string, entry: ?string, kind: string, sql: string}> */
     public static array $log = [];
 
-    private const HISTORY = ['HistoryEventReadService', 'ZoneHistoryReadService', 'PublishHistoryReadService'];
+    private const HISTORY = ['HistoryEventReadService', 'ZoneHistoryReadService', 'PublishHistoryReadService', 'ZoneSyncReadService'];
 
     private static function note(string $sql): void
     {

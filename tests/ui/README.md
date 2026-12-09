@@ -204,6 +204,21 @@ Einzelheiten und Testfallmatrix: [`docs/ui/H3D.md`](../../docs/ui/H3D.md).
   für admin und zoneadmin) und `php contract_diff.php <basis.json> <ergebnis.json>`: Formulare unverändert, nur das
   Linkziel `pages/history.php` hinzugekommen, nichts entfernt.
 
+## H3e – zonenbezogene History und Synchronisationsstatus
+
+Einzelheiten und Testfallmatrix: [`docs/ui/H3E.md`](../../docs/ui/H3E.md).
+
+- **`run.sh h3e <SHA>`** (mit `UIG_FENCE_DOMAIN`; optional `H3E_BASE=<Basis-SHA>` für den Umfangsnachweis EG06/EG07,
+  `UIG_H3E_MUTATIONS=1` für die Mutationsproben ME01–ME09): `h3e.php` unter RR und RC. Testdaten aus `h3d_scenario.php`
+  und `h3e_scenario.php` (Ersatz-Agent mit AS5-Antworten observe/enforce/legacy, Monitoring-Beobachtungen über
+  `ServerVerificationStore::recordMonitoring()`), gesichert in `dnsmgr_uig_h3e` und je Gruppe wiederhergestellt;
+  `H3E_ONLY=A,B,…` beschränkt. Zählung der Anweisungen über `h3d_count.php` (zusätzlich `ZoneSyncReadService`).
+- **Browser:** `UIG_H3E_DATA=1 run.sh serve <SHA>`, danach `powershell -File tests/ui/h3e_browser.ps1 -SshTarget … -KeyFile …
+  -Result … -Width 1440|768|375 [-ColorScheme dark] [-NoJs] [-OutDir docs/ui/screenshots/h3e -Shots all|name,…]`.
+- **Golden:** `run.sh compare <SHA> <basis.json> baseline/exceptions-h3e.json` und
+  `php contract_diff.php <basis.json> <ergebnis.json> h3e` (nur Linkpaare History/Synchronisation je berechtigter Zone
+  auf Zonen- und Record-Seiten).
+
 ## Rollenmatrix
 
 ```bash

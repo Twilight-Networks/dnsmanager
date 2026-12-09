@@ -128,6 +128,18 @@ Neu mit H3d (`docs/ui/H3D.md`); auf allen Seiten im Layout erscheint für admin 
 Andere Rollen sind durch Schema (`users.role`) und Session-Revalidierung ausgeschlossen; die Seiten prüfen zusätzlich
 `requireRole(['admin', 'zoneadmin'])`.
 
+### Nachtrag H3e: Synchronisationsdetails und Einstiege (GET)
+
+Neu mit H3e (`docs/ui/H3E.md`). Zonen- und Record-Seiten enthalten für admin und zoneadmin je berechtigter Zone die Links
+`pages/history.php?zone=N` und `pages/zone_sync.php?zone=N` (Golden-Ausnahme `tests/ui/baseline/exceptions-h3e.json`,
+enger Nachweis `tests/ui/contract_diff.php … h3e`); Formulare und alle übrigen Seiten unverändert.
+
+| Seite | anonym | admin | zoneadmin |
+|---|---|---|---|
+| `pages/zone_sync.php?zone=…` | 302 → Login | 200 (alle bestehenden Zonen; gelöschte Zone mit Zustand „Gelöscht“) bzw. 404 (nicht vorhanden, ungültig) | 200 nur für zugewiesene, bestehende Zonen, sonst 404 (einheitlicher Text) |
+| `pages/zone_sync.php` ohne gültigen Sitzungsschlüssel | 302 → Login | 503 | 503 |
+| `pages/zones.php` (Spalte „Synchronisation“) | 302 → Login | 200, alle Zonen | 200, zugewiesene Zonen |
+
 ## Befunde mit Rollenbezug
 
 | ID | Befund | Wirkung | Paket |

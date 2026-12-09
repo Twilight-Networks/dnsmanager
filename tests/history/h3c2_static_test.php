@@ -12,7 +12,9 @@
  * SZ03 Evaluator liest nie verified_* (E171) und vergleicht Serials nur über SerialNumber::compare (RFC 1982)
  * SZ04 Zustandsableitung (Zustands- und Regelnamen) nur in ZoneSyncEvaluator/SyncViewPolicy; Evaluator, Projektion und
  *      Ergebnisobjekte nur im Core-Pfad (kein Adapter, keine Seite, keine API, kein Skript); keine Datei unter tests/ zur
- *      Laufzeit
+ *      Laufzeit. H3e (freigegeben 09.12.2026): ausschließlich der Web-Adapter web/inc/web/zone_sync_view.php darf die
+ *      öffentlichen Pfade getZoneSync/listZoneSyncOverview aufrufen und die öffentlichen Zustands- und Grundcodes als
+ *      Darstellungsschlüssel enthalten; interne Grundnamen, Evaluator, Projektion und Ergebnisobjekte bleiben verboten
  * SZ05 gebündelte Lesemethoden der Stores: Berechtigung ($sql) in jeder Anweisung, nicht sperrend, kein SELECT *, feste
  *      Spalten; Verification Store und Serial-Referenzen weiterhin nur über ihre gekapselten Leser (SS01 H3c1)
  * SZ06 ZoneSyncReadService: getZoneSync/listZoneSyncOverview in genau einer Lesesicht; keine Anweisung in einer Schleife
@@ -97,10 +99,14 @@ foreach (['web', 'scripts', 'agent'] as $dir) {
         }
         $rel = substr($f->getPathname(), strlen($app) + 1);
         $src = $code($read($f->getPathname()));
-        if (!in_array($rel, $allowed, true) && preg_match($states, $src)) {
+        // H3e (freigegeben 09.12.2026, PR #118): genau der Web-Adapter der Synchronisationsansichten darf die öffentlichen
+        // Pfade getZoneSync/listZoneSyncOverview aufrufen und die öffentlichen Zustands- und Grundcodes als Schlüssel seiner
+        // Darstellungstabellen enthalten; interne Grundnamen, Evaluator, Projektion und Ergebnisobjekte bleiben dort verboten
+        $adapter = $rel === 'web/inc/web/zone_sync_view.php';
+        if (!in_array($rel, $allowed, true) && preg_match($adapter ? '/\b(serial_decision_conflict|reference_incomplete)\b/' : $states, $src)) {
             $hitState[] = $rel;
         }
-        if (!in_array($rel, $core, true) && preg_match($classes, $src)) {
+        if (!in_array($rel, $core, true) && preg_match($adapter ? '/\b(ZoneSyncEvaluator|SyncViewPolicy|ZoneSyncResult|TargetSyncResult|PublishedState|SyncResidue)\b/' : $classes, $src)) {
             $hitUse[] = $rel;
         }
         if (preg_match('/sync_state_vectors|\/tests\//', $src)) {
